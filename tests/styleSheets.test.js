@@ -168,3 +168,19 @@ test('without a time budget, or with none core reads, the step waits as before a
     assert.deepEqual(result.engine, {});
   }
 });
+
+test('with frames scanned at once, each frame\'s time budget record lands on its own result when the frame is passed to _warnScanGaps()', async () => {
+  const b = new FakeBinding({});
+  b.logger(() => {});
+  b._styleSheetFetch = slowExcept({ 'https://cdn.test/a.css': CSS });
+  const slow = { unreadable: ['https://cdn.test/slow.css'] };
+  const fast = { unreadable: ['https://cdn.test/a.css'] };
+  await Promise.all([b._styleSheetEngineOptions(slow, { timeBudgetMs: 80 }), b._styleSheetEngineOptions(fast, { timeBudgetMs: 60000 })]);
+  const slowResult = { url: 'https://p.test/', checksResults: [], engine: { version: '1.18.1' } };
+  const fastResult = { url: 'https://p.test/', checksResults: [], engine: { version: '1.18.1' } };
+  b._warnScanGaps(fastResult, '@surea11y/test', fast);
+  b._warnScanGaps(slowResult, '@surea11y/test', slow);
+  assert.deepEqual(slowResult.engine.incomplete.styleSheetsNotRead, ['https://cdn.test/slow.css']);
+  assert.strictEqual(slowResult.engine.incomplete.timeBudgetMs, 80);
+  assert.strictEqual(fastResult.engine.incomplete, undefined);
+});

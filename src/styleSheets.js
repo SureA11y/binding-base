@@ -10,10 +10,14 @@
 // read, and Node fetches them.
 
 // In the page: the URLs of the style sheets it can't read, linked or
-// brought in by an @import, in document order. Self-contained: a driver
-// sends it into the page by its source.
-function findUnreadableStyleSheets() {
+// brought in by an @import, in document order; with `skipHeld`, leaving out
+// those whose text the page already holds from an earlier scan (see
+// STYLE_SHEETS_KEY). Self-contained: a driver sends it into the page by its
+// source.
+function findUnreadableStyleSheets(skipHeld) {
   const hrefs = [];
+  const heldStore = skipHeld ? globalThis.__surea11yStyleSheets : null;
+  const held = heldStore && typeof heldStore === 'object' ? heldStore : null;
   function visit(sheet, depth) {
     if (!sheet || depth > 10) return;
     let rules;
@@ -23,7 +27,8 @@ function findUnreadableStyleSheets() {
       rules = null;
     }
     if (!rules) {
-      if (sheet.href && hrefs.indexOf(sheet.href) === -1) hrefs.push(sheet.href);
+      const known = held && Object.prototype.hasOwnProperty.call(held, sheet.href);
+      if (sheet.href && !known && hrefs.indexOf(sheet.href) === -1) hrefs.push(sheet.href);
       return;
     }
     for (const rule of Array.from(rules)) if (rule && rule.type === 3) visit(rule.styleSheet, depth + 1);
@@ -83,7 +88,12 @@ async function fetchStyleSheetTexts(hrefs, { fetch: fetchFn = globalThis.fetch, 
   return done(got.filter(Boolean));
 }
 
+// Where a page keeps the style sheet texts its scans were given, by href,
+// so a later scan of the same document needn't fetch or send them again.
+const STYLE_SHEETS_KEY = '__surea11yStyleSheets';
+
 module.exports = {
+  STYLE_SHEETS_KEY,
   findUnreadableStyleSheets,
   fetchStyleSheetTexts
 };

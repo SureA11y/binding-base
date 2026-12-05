@@ -277,6 +277,9 @@ export function createInPageScan(runa11yCoreInPage: (...args: any[]) => unknown)
 /** Throws an EngineError when `value` is one returned by a createInPageScan() function; otherwise returns `value`. */
 export function rethrowEngineError<T>(value: T): T;
 
+/** The global a page keeps style sheet texts under between scans, by href. */
+export const STYLE_SHEETS_KEY: '__surea11yStyleSheets';
+
 /** The global a page keeps the engine under between scans. */
 export const ENGINE_SLOT_KEY: '__surea11yEngine';
 /** The key inPageCachedScan() answers under when the page holds no engine and none was sent. */
@@ -344,7 +347,7 @@ export function scanWithCachedEngine(
   callInPage: (fn: (arg: any) => unknown, arg: any) => unknown,
   delivery: EngineDelivery,
   scanArgs: EngineScanArgs,
-  options?: { sendEngineAs?: 'function' | 'data' }
+  options?: { sendEngineAs?: 'function' | 'data'; holdStyleSheets?: boolean }
 ): Promise<unknown>;
 
 /** The parts of a scan result formatFailures() and getScanGaps() read (core's ScanResult has more). */
@@ -641,7 +644,7 @@ export function cropViewportScreenshot(
 ): ScreenshotBuffer;
 
 /** In the page: the URLs of the style sheets it can't read. Self-contained. */
-export function findUnreadableStyleSheets(): string[];
+export function findUnreadableStyleSheets(skipHeld?: boolean): string[];
 /** In Node: the text of each style sheet that answered in time. Never rejects. */
 export function fetchStyleSheetTexts(
   hrefs: string[],

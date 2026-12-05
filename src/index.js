@@ -35,7 +35,7 @@ const {
 } = require('./screenshots');
 const { screenshotInPage } = require('./screenshotsInPage');
 const { cropViewportScreenshot } = require('./png');
-const { findUnreadableStyleSheets, fetchStyleSheetTexts } = require('./styleSheets');
+const { STYLE_SHEETS_KEY, findUnreadableStyleSheets, fetchStyleSheetTexts } = require('./styleSheets');
 const { SEVERITIES, getGatingFailures } = require('./severityGate');
 const { readConditions, conditionLabel, mergeConditionResults } = require('./conditions');
 const {
@@ -49,6 +49,7 @@ const {
 
 module.exports = {
   A11yCoreBuilderBase,
+  STYLE_SHEETS_KEY,
   findUnreadableStyleSheets,
   fetchStyleSheetTexts,
   VALID_OUTCOMES,
