@@ -23,6 +23,7 @@ function loadCorePack() {
 // The catalog functions plannedChecks()/plannedCriteria() call, loaded the
 // same way, so a bundle for the browser doesn't take in the whole engine.
 const CORE = '@surea11y/core';
+const CORE_RULE_OUTCOMES = '@surea11y/core/rule-outcomes';
 function loadCoreCatalog(method) {
   let core;
   try {
@@ -136,6 +137,8 @@ class A11yCoreBuilderBase {
     this._saidNotes = new Set();
     this._engineOptions = {};
     this._reportOutcomes = null;
+    // .failGate(): leave out the built-in rules that can't fail.
+    this._failGate = false;
     this._elementRef = false;
     this._customRules = [];
     this._packs = [];
@@ -413,6 +416,58 @@ class A11yCoreBuilderBase {
     };
     if (typeof rule.applicability === 'function') normalized.applicability = toReconstructableSource(rule.applicability);
     return normalized;
+  }
+
+  /**
+   * For a gate that fails a build on any `fail` and nothing else: the scan
+   * leaves out the built-in rules core documents as never failing
+   * (`@surea11y/core/rule-outcomes`, core 1.19 and later), which makes it
+   * faster with the same fails. Rules named with withRules() still run, and
+   * the rules a scan's packs or custom rules change are kept, as core works
+   * them out from the scan's options.
+   *
+   * Opt-in, never for reports: the criteria those rules check read as not
+   * evaluated in `rulesResults`, and their `cantTell` findings (leans
+   * included) are gone. A core without rule-outcomes, or a pack named only
+   * by string in options({ packs }), whose rules can't be read here, gives
+   * a full scan. Each call replaces the previous value.
+   * @param {boolean} [enabled=true]
+   */
+  failGate(enabled = true) {
+    this._failGate = enabled !== false;
+    return this;
+  }
+
+  /**
+   * The built-in rule ids a .failGate() scan leaves out: [] without
+   * failGate(), without core's rule-outcomes, or with a pack this builder
+   * can't read. The scan's options go to core with the pack objects given to
+   * withPacks(), so the rules they override or a standard can fail are kept.
+   */
+  _failGateSkips(engineOptions) {
+    if (!this._failGate) return [];
+    let outcomes;
+    try {
+      outcomes = this._ruleOutcomes();
+    } catch {
+      return [];
+    }
+    if (!outcomes || typeof outcomes.rulesWithoutFailOutcome !== 'function') return [];
+    const given = Array.isArray(this._engineOptions.packs) ? this._engineOptions.packs : [];
+    if (given.length) return [];
+    const named = new Set(this._includeRuleIds.map((id) => String(id).toLowerCase().replace(/^a11ycore-/, '')));
+    const list = outcomes.rulesWithoutFailOutcome({ ...engineOptions, packs: this._packs.slice() });
+    return Array.isArray(list) ? list.filter((id) => !named.has(String(id).toLowerCase())) : [];
+  }
+
+  /**
+   * Core's `@surea11y/core/rule-outcomes`, loaded where a module system
+   * reaches it; a binding bundled for the browser (Cypress) overrides this
+   * with its own require. Throws when core has none.
+   */
+  _ruleOutcomes() {
+    if (typeof module !== 'object' || !module || typeof module.require !== 'function') return null;
+    return module.require(CORE_RULE_OUTCOMES);
   }
 
   /**
@@ -909,6 +964,19 @@ class A11yCoreBuilderBase {
         ...(this._includeMode ? { includeMode: this._includeMode } : {})
       }
       : null;
+
+    // .failGate(): a runOnly makes the engine ignore engineOptions.rules, so
+    // the skipped rules go where the scan reads them.
+    const skips = this._failGateSkips(engineOptions);
+    if (skips.length) {
+      if (runOnly) {
+        runOnly.excludeRuleIds = (runOnly.excludeRuleIds || []).concat(skips);
+      } else {
+        const rules = engineOptions.rules && typeof engineOptions.rules === 'object' ? engineOptions.rules : {};
+        const exclude = Array.isArray(rules.exclude) ? rules.exclude : [];
+        engineOptions.rules = { ...rules, exclude: exclude.concat(skips) };
+      }
+    }
 
     return { contextSelector, engineOptions, runOnly };
   }
