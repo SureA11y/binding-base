@@ -87,6 +87,7 @@ function rethrowEngineError(value) {
 }
 
 module.exports = {
+  toEngineErrorPayload,
   ENGINE_ERROR_CODES,
   ENGINE_ERROR_KEY,
   EngineError,

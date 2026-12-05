@@ -1,0 +1,222 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const { JSDOM } = require('jsdom');
+const core = require('@surea11y/core');
+const {
+  ENGINE_SLOT_KEY,
+  EngineError,
+  createInPageScan,
+  rethrowEngineError,
+  encodeEngineSource,
+  decodeEngineSource,
+  createEngineDelivery,
+  inPageCachedScan,
+  isEngineNeeded,
+  isEngineLoadFailed,
+  scanWithCachedEngine
+} = require('../src/index.js');
+
+const HTML = '<!doctype html><html lang="en"><body><main><img src="a.png"></main></body></html>';
+
+// A page reached the way a driver reaches one: functions by their source
+// alone, values through JSON. `sent` records each call, and whether it
+// carried the engine (in its function's source or as an argument).
+function openPage(html = HTML) {
+  const dom = new JSDOM(html, { url: 'https://example.com/', pretendToBeVisual: true, runScripts: 'outside-only' });
+  const sent = [];
+  const pageEval = dom.window.eval;
+  const callInPage = async (fn, arg) => {
+    const json = JSON.stringify(arg);
+    sent.push({ arg: JSON.parse(json), engine: fn !== inPageCachedScan || typeof arg.code === 'string' });
+    const rebuilt = pageEval('(' + fn.toString() + ')');
+    return JSON.parse(JSON.stringify(rebuilt(JSON.parse(json))));
+  };
+  return { dom, window: dom.window, sent, callInPage, close: () => dom.window.close() };
+}
+
+const IMG_ONLY = { includeRuleIds: ['img-alt-present'] };
+const outcomes = (result) => result.checksResults.map((r) => [r.ruleId, r.outcome]);
+const viaJson = (value) => JSON.parse(JSON.stringify(value));
+
+test('encodeEngineSource(): ASCII only, and decodes to the same source', () => {
+  const source = 'const a = "横向き"; const b = String.raw`orientaci[oó]n\\u00e9`; const c = "\x01"; const d = "😀";';
+  const encoded = encodeEngineSource(source);
+  assert.match(encoded, /^[\x00-\x7f]*$/);
+  assert.strictEqual(decodeEngineSource(encoded), source);
+});
+
+test('createEngineDelivery(): the same id for the same engine, a different one for another', () => {
+  const a = createEngineDelivery(core.runa11yCoreInPage);
+  const b = createEngineDelivery(core.runa11yCoreInPage);
+  const other = createEngineDelivery(function runa11yCoreInPage() { return {}; });
+  assert.strictEqual(a.id(), b.id());
+  assert.notStrictEqual(a.id(), other.id());
+  assert.notStrictEqual(a.id(), createEngineDelivery(core.runa11yCoreInPage, { wrapErrors: false }).id());
+});
+
+test('createEngineDelivery(): rejects anything but a function', () => {
+  assert.throws(() => createEngineDelivery(null), TypeError);
+});
+
+const engineSends = (page) => page.sent.filter((c) => c.engine).length;
+
+for (const sendEngineAs of ['function', 'data']) {
+  const opts = { sendEngineAs };
+
+  test(`scanWithCachedEngine(${sendEngineAs}): sends the engine once per document and scans as createInPageScan() does`, async () => {
+    const delivery = createEngineDelivery(core.runa11yCoreInPage);
+    const page = openPage();
+    try {
+      const args = { pageUrl: 'https://example.com/', contextSelector: null, engineOptions: {}, runOnly: IMG_ONLY };
+      const first = rethrowEngineError(await scanWithCachedEngine(page.callInPage, delivery, args, opts));
+      const second = rethrowEngineError(await scanWithCachedEngine(page.callInPage, delivery, args, opts));
+      assert.strictEqual(engineSends(page), 1);
+      assert.strictEqual(page.sent.length, 3);
+
+      const direct = rethrowEngineError(
+        viaJson(page.window.eval('(' + createInPageScan(core.runa11yCoreInPage) + ')')(args.pageUrl, null, {}, IMG_ONLY))
+      );
+      assert.deepStrictEqual(outcomes(first), [['img-alt-present', 'fail']]);
+      assert.deepStrictEqual(outcomes(second), outcomes(direct));
+      assert.strictEqual(second.url, 'https://example.com/');
+    } finally {
+      page.close();
+    }
+  });
+
+  test(`scanWithCachedEngine(${sendEngineAs}): a new document gets the engine again`, async () => {
+    const delivery = createEngineDelivery(core.runa11yCoreInPage);
+    for (let i = 0; i < 2; i++) {
+      const page = openPage();
+      try {
+        await scanWithCachedEngine(page.callInPage, delivery, { engineOptions: {}, runOnly: IMG_ONLY }, opts);
+        assert.strictEqual(engineSends(page), 1);
+      } finally {
+        page.close();
+      }
+    }
+  });
+
+  test(`scanWithCachedEngine(${sendEngineAs}): another engine build replaces the one the page holds`, async () => {
+    const page = openPage();
+    try {
+      const older = createEngineDelivery(function runa11yCoreInPage() { return { build: 'older' }; });
+      const newer = createEngineDelivery(function runa11yCoreInPage() { return { build: 'newer' }; });
+      assert.deepStrictEqual(await scanWithCachedEngine(page.callInPage, older, {}, opts), { build: 'older' });
+      assert.deepStrictEqual(await scanWithCachedEngine(page.callInPage, newer, {}, opts), { build: 'newer' });
+      assert.deepStrictEqual(await scanWithCachedEngine(page.callInPage, newer, {}, opts), { build: 'newer' });
+      assert.deepStrictEqual(await scanWithCachedEngine(page.callInPage, older, {}, opts), { build: 'older' });
+      assert.strictEqual(engineSends(page), 3);
+    } finally {
+      page.close();
+    }
+  });
+
+  test(`scanWithCachedEngine(${sendEngineAs}): an engine error comes back with its code from a cached engine`, async () => {
+    const delivery = createEngineDelivery(core.runa11yCoreInPage);
+    const page = openPage();
+    try {
+      await scanWithCachedEngine(page.callInPage, delivery, { runOnly: IMG_ONLY }, opts);
+      const returned = await scanWithCachedEngine(page.callInPage, delivery, { runOnly: { includeRuleIds: ['img-alt-presnet'] } }, opts);
+      assert.throws(() => rethrowEngineError(returned), (err) => err instanceof EngineError && err.code === 'INVALID_RUN_ONLY');
+    } finally {
+      page.close();
+    }
+  });
+
+  test(`scanWithCachedEngine(${sendEngineAs}): non-ASCII text in the engine reaches the page unchanged, String.raw included`, async () => {
+    const delivery = createEngineDelivery(function runa11yCoreInPage(pageUrl) {
+      return { raw: String.raw`orientaci[oó]n\u00e9`, text: '横向き', emoji: '😀', pageUrl };
+    });
+    const page = openPage();
+    try {
+      for (let i = 0; i < 2; i++) {
+        assert.deepStrictEqual(await scanWithCachedEngine(page.callInPage, delivery, { pageUrl: 'u' }, opts), {
+          raw: 'orientaci[oó]n\\u00e9',
+          text: '横向き',
+          emoji: '😀',
+          pageUrl: 'u'
+        });
+      }
+    } finally {
+      page.close();
+    }
+  });
+
+  test(`scanWithCachedEngine(${sendEngineAs}): a page whose eval is broken is scanned`, async () => {
+    const delivery = createEngineDelivery(core.runa11yCoreInPage);
+    const page = openPage();
+    try {
+      page.window.eval('window.eval = function () { return null; };');
+      for (let i = 0; i < 2; i++) {
+        const result = rethrowEngineError(await scanWithCachedEngine(page.callInPage, delivery, { runOnly: IMG_ONLY }, opts));
+        assert.deepStrictEqual(outcomes(result), [['img-alt-present', 'fail']]);
+      }
+    } finally {
+      page.close();
+    }
+  });
+}
+
+test('scanWithCachedEngine(data): the engine travels as ASCII', async () => {
+  const delivery = createEngineDelivery(function runa11yCoreInPage() { return '横向き'; });
+  const page = openPage();
+  try {
+    await scanWithCachedEngine(page.callInPage, delivery, {}, { sendEngineAs: 'data' });
+    assert.match(page.sent[1].arg.code, /^[\x00-\x7f]*$/);
+  } finally {
+    page.close();
+  }
+});
+
+test('scanWithCachedEngine(): rejects an unknown sendEngineAs', async () => {
+  const delivery = createEngineDelivery(core.runa11yCoreInPage);
+  await assert.rejects(scanWithCachedEngine(async () => null, delivery, {}, { sendEngineAs: 'string' }), TypeError);
+});
+
+test('inPageCachedScan(): asks for the engine, reports a load failure, and keeps the engine out of enumeration', () => {
+  const page = openPage();
+  try {
+    const run = page.window.eval('(' + inPageCachedScan.toString() + ')');
+    assert.ok(isEngineNeeded(run({ id: 'x', code: null })));
+    assert.ok(isEngineLoadFailed(run({ id: 'x', code: '(' })));
+    assert.ok(isEngineLoadFailed(run({ id: 'x', code: '42' })));
+    assert.deepStrictEqual(viaJson(run({ id: 'x', code: encodeEngineSource('(() => ({ ok: "é" }))') })), { ok: 'é' });
+    assert.ok(!Object.keys(page.window).includes(ENGINE_SLOT_KEY));
+    assert.strictEqual(page.window[ENGINE_SLOT_KEY].id, 'x');
+  } finally {
+    page.close();
+  }
+});
+
+test('installingScan(): scans with the engine in its own source and keeps it for inPageCachedScan()', () => {
+  const delivery = createEngineDelivery(core.runa11yCoreInPage);
+  const page = openPage();
+  try {
+    const install = page.window.eval('(' + delivery.installingScan().toString() + ')');
+    const args = { pageUrl: null, contextSelector: null, engineOptions: {}, runOnly: IMG_ONLY };
+    assert.deepStrictEqual(outcomes(rethrowEngineError(viaJson(install(args)))), [['img-alt-present', 'fail']]);
+    assert.ok(!Object.keys(page.window).includes(ENGINE_SLOT_KEY));
+    const run = page.window.eval('(' + inPageCachedScan.toString() + ')');
+    assert.deepStrictEqual(outcomes(rethrowEngineError(viaJson(run({ id: delivery.id(), code: null, ...args })))), [
+      ['img-alt-present', 'fail']
+    ]);
+  } finally {
+    page.close();
+  }
+});
+
+test('createEngineDelivery({ wrapErrors: false }): core\'s function as it is, its errors thrown with their code', async () => {
+  const delivery = createEngineDelivery(core.runa11yCoreInPage, { wrapErrors: false });
+  const page = openPage();
+  try {
+    const run = page.window.eval('(' + inPageCachedScan.toString() + ')');
+    const args = { id: delivery.id(), code: delivery.code(), pageUrl: null, contextSelector: null, engineOptions: {} };
+    assert.deepStrictEqual(outcomes(viaJson(run({ ...args, runOnly: IMG_ONLY }))), [['img-alt-present', 'fail']]);
+    assert.throws(() => run({ ...args, code: null, runOnly: { includeRuleIds: ['img-alt-presnet'] } }), (err) => err.code === 'INVALID_RUN_ONLY');
+  } finally {
+    page.close();
+  }
+});

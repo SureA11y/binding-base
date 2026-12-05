@@ -3,6 +3,18 @@
 const { A11yCoreBuilderBase, VALID_OUTCOMES } = require('./A11yCoreBuilderBase');
 const { canReconstructAsFunction, toReconstructableSource } = require('./customRuleReconstruction');
 const { ENGINE_ERROR_CODES, ENGINE_ERROR_KEY, EngineError, createInPageScan, rethrowEngineError } = require('./engineErrors');
+const {
+  ENGINE_SLOT_KEY,
+  ENGINE_NEEDED_KEY,
+  ENGINE_LOAD_FAILED_KEY,
+  encodeEngineSource,
+  decodeEngineSource,
+  createEngineDelivery,
+  inPageCachedScan,
+  isEngineNeeded,
+  isEngineLoadFailed,
+  scanWithCachedEngine
+} = require('./engineDelivery');
 const { formatFailures } = require('./formatFailures');
 const { getScanGaps } = require('./scanGaps');
 const { getScanNotes } = require('./scanNotes');
@@ -47,6 +59,16 @@ module.exports = {
   EngineError,
   createInPageScan,
   rethrowEngineError,
+  ENGINE_SLOT_KEY,
+  ENGINE_NEEDED_KEY,
+  ENGINE_LOAD_FAILED_KEY,
+  encodeEngineSource,
+  decodeEngineSource,
+  createEngineDelivery,
+  inPageCachedScan,
+  isEngineNeeded,
+  isEngineLoadFailed,
+  scanWithCachedEngine,
   formatFailures,
   getGatingFailures,
   SEVERITIES,
