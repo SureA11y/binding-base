@@ -353,7 +353,7 @@ export function scanWithCachedEngine(
   callInPage: (fn: (arg: any) => unknown, arg: any) => unknown,
   delivery: EngineDelivery,
   scanArgs: EngineScanArgs,
-  options?: { sendEngineAs?: 'function' | 'data'; holdStyleSheets?: boolean }
+  options?: { sendEngineAs?: 'function' | 'data'; holdStyleSheets?: boolean; returnAs?: 'value' | 'json' }
 ): Promise<unknown>;
 
 /** The parts of a scan result formatFailures() and getScanGaps() read (core's ScanResult has more). */

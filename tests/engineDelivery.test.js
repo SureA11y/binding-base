@@ -343,3 +343,31 @@ for (const sendEngineAs of ['function', 'data']) {
     }
   });
 }
+
+for (const sendEngineAs of ['function', 'data']) {
+  test(`scanWithCachedEngine(${sendEngineAs}, returnAs json): the same result, carried as a string`, async () => {
+    const delivery = createEngineDelivery(core.runa11yCoreInPage);
+    const page = openPage();
+    try {
+      const args = { engineOptions: {}, runOnly: IMG_ONLY };
+      const value = await scanWithCachedEngine(page.callInPage, delivery, args, { sendEngineAs });
+      const seen = [];
+      const json = await scanWithCachedEngine(async (fn, arg) => {
+        const r = await page.callInPage(fn, arg);
+        seen.push(typeof r);
+        return r;
+      }, delivery, args, { sendEngineAs, returnAs: 'json' });
+      assert.deepStrictEqual(json, value);
+      assert.deepStrictEqual(seen, ['string']);
+      const error = await scanWithCachedEngine(page.callInPage, delivery, { runOnly: { includeRuleIds: ['img-alt-presnet'] } }, { sendEngineAs, returnAs: 'json' });
+      assert.throws(() => rethrowEngineError(error), (err) => err.code === 'INVALID_RUN_ONLY');
+    } finally {
+      page.close();
+    }
+  });
+}
+
+test('scanWithCachedEngine(): rejects an unknown returnAs', async () => {
+  const delivery = createEngineDelivery(core.runa11yCoreInPage);
+  await assert.rejects(scanWithCachedEngine(async () => null, delivery, {}, { returnAs: 'text' }), TypeError);
+});
