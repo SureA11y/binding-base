@@ -112,6 +112,21 @@ function selectionValues(method, kind, value) {
  * `screenshots()` are the exception: each call replaces the previous value
  * rather than merging with it.
  */
+// Pack scripts by the pack objects they were built from: a builder is made
+// per scan, and building a large pack's script (escaping, hashing) costs
+// about as much as sending it. Same objects in the same order only; a few
+// sets at most.
+const PACK_SCRIPTS_KEPT = 8;
+const packScripts = [];
+function cachedPackScript(packScript, packs) {
+  const found = packScripts.find((e) => e.packScript === packScript && e.packs.length === packs.length && e.packs.every((p, i) => p === packs[i]));
+  if (found) return found.source;
+  const source = packScript(packs);
+  packScripts.unshift({ packScript, packs: packs.slice(), source });
+  if (packScripts.length > PACK_SCRIPTS_KEPT) packScripts.pop();
+  return source;
+}
+
 class A11yCoreBuilderBase {
   /**
    * @param {{ url?: string }} [opts] `url` overrides the URL surea11y
@@ -387,7 +402,7 @@ class A11yCoreBuilderBase {
       } catch (err) {
         throw new Error('A11yCoreBuilder.withPacks(): packs need @surea11y/core 1.11 or later, which runs them.', { cause: err });
       }
-      this._packScriptSource = packScript(this._packs);
+      this._packScriptSource = cachedPackScript(packScript, this._packs);
     }
     return this._packScriptSource;
   }

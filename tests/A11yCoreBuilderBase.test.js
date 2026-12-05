@@ -567,3 +567,33 @@ test('A11yCoreBuilderBase: _announcementsIn() needs a driver step and a core tha
   await new Recording()._announcementsIn({}, { includeBehindModal: true });
   assert.deepStrictEqual(sent, [[{ selectors: true }], [{ selectors: true, includeBehindModal: true }]]);
 });
+
+test('_packScript(): one script per set of pack objects across builders, built again for other objects', () => {
+  const corePack = require('@surea11y/core/pack');
+  const real = corePack.packScript;
+  let built = 0;
+  corePack.packScript = (packs) => {
+    built += 1;
+    return '/* ' + packs.map((p) => p.name).join(',') + ' */';
+  };
+  try {
+    const a = { name: '@acme/a', version: '1.0.0', rules: [] };
+    const b = { name: '@acme/b', version: '1.0.0', rules: [] };
+    const first = new A11yCoreBuilderBase();
+    first._packs = [a, b];
+    const second = new A11yCoreBuilderBase();
+    second._packs = [a, b];
+    assert.strictEqual(second._packScript(), first._packScript());
+    assert.strictEqual(built, 1);
+
+    const copy = new A11yCoreBuilderBase();
+    copy._packs = [{ ...a }, b];
+    copy._packScript();
+    const reordered = new A11yCoreBuilderBase();
+    reordered._packs = [b, a];
+    reordered._packScript();
+    assert.strictEqual(built, 3);
+  } finally {
+    corePack.packScript = real;
+  }
+});
