@@ -300,23 +300,37 @@ export interface EngineScanArgs {
 export interface EngineDelivery {
   /** Names this build of the engine. */
   id(): string;
-  /** The engine's source, encoded for inPageCachedScan(). */
+  /** The expression inPageCachedScan() loads: the engine, with its errors wrapped unless wrapErrors is false. */
   code(): string;
+  /** Whether code() is encoded with encodeEngineSource(), for the page to decode. */
+  encoded(): boolean;
+  /** The dictionary a scan in `locale` reads besides English, as JSON; null when it needs none or core has no in-page build. */
+  localeTable(locale: string | null): string | null;
   /** A scan taking one EngineScanArgs, with the engine in its own source, that keeps the engine for later scans. */
   installingScan(): (args: EngineScanArgs) => unknown;
 }
 
+/** `@surea11y/core/in-page-engine`'s export (core 1.19 and later). */
+export interface InPageEngineBuild {
+  readonly id: string;
+  source(): string;
+  localeSource(locale: string): string | null;
+}
+
 /**
- * The engine to send once per document: createInPageScan()'s wrapper, or
- * with `wrapErrors: false` core's function as it is.
+ * The engine to send once per document, its errors wrapped unless
+ * `wrapErrors` is false. With `inPageEngine`, core's build for drivers;
+ * otherwise runa11yCoreInPage's own source.
  */
 export function createEngineDelivery(
   runa11yCoreInPage: (...args: any[]) => unknown,
-  options?: { wrapErrors?: boolean }
+  options?: { wrapErrors?: boolean; inPageEngine?: InPageEngineBuild | null }
 ): EngineDelivery;
 
 /** Runs in the page: scans with the engine it holds, or loads it from `code`. Self-contained. */
-export function inPageCachedScan(args: EngineScanArgs & { id: string; code: string | null }): unknown;
+export function inPageCachedScan(
+  args: EngineScanArgs & { id: string; code: string | null; encoded?: boolean; locale?: string | null; table?: string | null }
+): unknown;
 
 export function isEngineNeeded(value: unknown): boolean;
 export function isEngineLoadFailed(value: unknown): boolean;
