@@ -30,6 +30,32 @@ function sourceId(source) {
   return source.length.toString(36) + '-' + (hash >>> 0).toString(36);
 }
 
+// Runs in the page, self-contained: keeps the style sheet texts a scan is
+// given under `__surea11yStyleSheets`, by href, and returns the engine
+// options with every text the document holds, those given first.
+function withHeldStyleSheets(engineOptions) {
+  const key = '__surea11yStyleSheets';
+  const g = typeof globalThis === 'object' ? globalThis : window;
+  let held = g[key];
+  if (!held || typeof held !== 'object') {
+    held = {};
+    try {
+      Object.defineProperty(g, key, { value: held, configurable: true, writable: true, enumerable: false });
+    } catch (e) {
+      // A global that can't take it: this scan still gets what it was given.
+    }
+  }
+  const given = engineOptions && Array.isArray(engineOptions.styleSheetTexts) ? engineOptions.styleSheetTexts : [];
+  for (const sheet of given) {
+    if (sheet && typeof sheet.href === 'string' && typeof sheet.text === 'string') held[sheet.href] = sheet.text;
+  }
+  const merged = given.slice();
+  for (const href of Object.keys(held)) {
+    if (!given.some((sheet) => sheet && sheet.href === href)) merged.push({ href, text: held[href] });
+  }
+  return merged.length ? Object.assign({}, engineOptions, { styleSheetTexts: merged }) : engineOptions;
+}
+
 /**
  * Runs in the page: must use nothing from outside its own body. Scans with
  * the engine the page already holds under `args.id`, or, given
@@ -70,7 +96,29 @@ function inPageCachedScan(args) {
   }
   if (wantsTable) tables[args.locale] = JSON.parse(args.table);
   const messages = typeof args.locale === 'string' ? tables[args.locale] : undefined;
-  return scan(args.pageUrl, args.contextSelector, args.engineOptions, args.runOnly, messages);
+  let engineOptions = args.engineOptions;
+  if (args.holdStyleSheets) {
+    const sheetsKey = '__surea11yStyleSheets';
+    let held = g[sheetsKey];
+    if (!held || typeof held !== 'object') {
+      held = {};
+      try {
+        Object.defineProperty(g, sheetsKey, { value: held, configurable: true, writable: true, enumerable: false });
+      } catch (e) {
+        // A global that can't take it: this scan still gets what it was given.
+      }
+    }
+    const given = engineOptions && Array.isArray(engineOptions.styleSheetTexts) ? engineOptions.styleSheetTexts : [];
+    for (const sheet of given) {
+      if (sheet && typeof sheet.href === 'string' && typeof sheet.text === 'string') held[sheet.href] = sheet.text;
+    }
+    const merged = given.slice();
+    for (const href of Object.keys(held)) {
+      if (!given.some((sheet) => sheet && sheet.href === href)) merged.push({ href, text: held[href] });
+    }
+    if (merged.length) engineOptions = Object.assign({}, engineOptions, { styleSheetTexts: merged });
+  }
+  return scan(args.pageUrl, args.contextSelector, engineOptions, args.runOnly, messages);
 }
 
 function isEngineNeeded(value) {
@@ -180,7 +228,8 @@ function createEngineDelivery(runa11yCoreInPage, { wrapErrors = true, inPageEngi
             "    Object.defineProperty(g, '" + ENGINE_SLOT_KEY + "', { value: { id: " + JSON.stringify(this.id()) + ', scan, tables }, configurable: true, writable: true, enumerable: false });\n' +
             '  } catch (e) {}\n' +
             "  const messages = typeof args.locale === 'string' ? tables[args.locale] : undefined;\n" +
-            '  return scan(args.pageUrl, args.contextSelector, args.engineOptions, args.runOnly, messages);\n' +
+            '  const engineOptions = args.holdStyleSheets ? (' + withHeldStyleSheets.toString() + ')(args.engineOptions) : args.engineOptions;\n' +
+            '  return scan(args.pageUrl, args.contextSelector, engineOptions, args.runOnly, messages);\n' +
             '}'
         )();
       }
@@ -215,7 +264,7 @@ async function scanWithCachedEngine(
   callInPage,
   delivery,
   { pageUrl = null, contextSelector = null, engineOptions = null, runOnly = null },
-  { sendEngineAs = 'function' } = {}
+  { sendEngineAs = 'function', holdStyleSheets = false } = {}
 ) {
   if (!SEND_ENGINE_AS.includes(sendEngineAs)) {
     throw new TypeError(`scanWithCachedEngine(): sendEngineAs must be 'function' or 'data', not ${JSON.stringify(sendEngineAs)}.`);
@@ -223,7 +272,7 @@ async function scanWithCachedEngine(
   const requested = engineOptions && typeof engineOptions.locale === 'string' ? engineOptions.locale : null;
   const table = delivery.localeTable ? delivery.localeTable(requested) : null;
   const locale = table ? requested : null;
-  const scanArgs = { pageUrl, contextSelector, engineOptions, runOnly };
+  const scanArgs = { pageUrl, contextSelector, engineOptions, runOnly, holdStyleSheets: !!holdStyleSheets };
   const args = { id: delivery.id(), code: null, locale, table: null, ...scanArgs };
   let result = await callInPage(inPageCachedScan, args);
   if (isEngineNeeded(result)) {

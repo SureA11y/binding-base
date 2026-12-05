@@ -5,6 +5,7 @@ const assert = require('node:assert');
 const { JSDOM } = require('jsdom');
 const core = require('@surea11y/core');
 const {
+  STYLE_SHEETS_KEY,
   ENGINE_SLOT_KEY,
   EngineError,
   createInPageScan,
@@ -303,3 +304,42 @@ test('inPageCachedScan(): code that was not encoded is loaded as it is, a \x01 a
     page.close();
   }
 });
+
+// An engine that returns the style sheet texts it was given.
+const sheetsEngine = function runa11yCoreInPage(pageUrl, contextSelector, engineOptions) {
+  return { sheets: (engineOptions && engineOptions.styleSheetTexts) || null };
+};
+const A = { href: 'https://cdn.test/a.css', text: 'a{color:red}' };
+const B = { href: 'https://cdn.test/b.css', text: 'b{color:blue}' };
+
+for (const sendEngineAs of ['function', 'data']) {
+  test(`scanWithCachedEngine(${sendEngineAs}, holdStyleSheets): a later scan of the document gets the texts an earlier one was given`, async () => {
+    const delivery = createEngineDelivery(sheetsEngine);
+    const page = openPage();
+    try {
+      const opts = { sendEngineAs, holdStyleSheets: true };
+      assert.deepStrictEqual(await scanWithCachedEngine(page.callInPage, delivery, { engineOptions: { styleSheetTexts: [A] } }, opts), { sheets: [A] });
+      assert.deepStrictEqual(await scanWithCachedEngine(page.callInPage, delivery, { engineOptions: {} }, opts), { sheets: [A] });
+      assert.deepStrictEqual(await scanWithCachedEngine(page.callInPage, delivery, { engineOptions: { styleSheetTexts: [B] } }, opts), { sheets: [B, A] });
+      const changed = { href: A.href, text: 'a{color:green}' };
+      assert.deepStrictEqual(await scanWithCachedEngine(page.callInPage, delivery, { engineOptions: { styleSheetTexts: [changed] } }, opts), {
+        sheets: [changed, B]
+      });
+      assert.ok(!Object.keys(page.window).includes(STYLE_SHEETS_KEY));
+    } finally {
+      page.close();
+    }
+  });
+
+  test(`scanWithCachedEngine(${sendEngineAs}): without holdStyleSheets nothing is kept or added`, async () => {
+    const delivery = createEngineDelivery(sheetsEngine);
+    const page = openPage();
+    try {
+      await scanWithCachedEngine(page.callInPage, delivery, { engineOptions: { styleSheetTexts: [A] } }, { sendEngineAs });
+      assert.deepStrictEqual(await scanWithCachedEngine(page.callInPage, delivery, { engineOptions: {} }, { sendEngineAs }), { sheets: null });
+      assert.strictEqual(page.window[STYLE_SHEETS_KEY], undefined);
+    } finally {
+      page.close();
+    }
+  });
+}
