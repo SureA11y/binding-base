@@ -118,7 +118,9 @@ function inPageCachedScan(args) {
     }
     if (merged.length) engineOptions = Object.assign({}, engineOptions, { styleSheetTexts: merged });
   }
-  return scan(args.pageUrl, args.contextSelector, engineOptions, args.runOnly, messages);
+  const result = scan(args.pageUrl, args.contextSelector, engineOptions, args.runOnly, messages);
+  if (!args.json) return result;
+  return result && typeof result.then === 'function' ? result.then((r) => JSON.stringify(r)) : JSON.stringify(result);
 }
 
 function isEngineNeeded(value) {
@@ -229,7 +231,9 @@ function createEngineDelivery(runa11yCoreInPage, { wrapErrors = true, inPageEngi
             '  } catch (e) {}\n' +
             "  const messages = typeof args.locale === 'string' ? tables[args.locale] : undefined;\n" +
             '  const engineOptions = args.holdStyleSheets ? (' + withHeldStyleSheets.toString() + ')(args.engineOptions) : args.engineOptions;\n' +
-            '  return scan(args.pageUrl, args.contextSelector, engineOptions, args.runOnly, messages);\n' +
+            '  const result = scan(args.pageUrl, args.contextSelector, engineOptions, args.runOnly, messages);\n' +
+            '  if (!args.json) return result;\n' +
+            "  return result && typeof result.then === 'function' ? result.then((r) => JSON.stringify(r)) : JSON.stringify(result);\n" +
             '}'
         )();
       }
@@ -239,6 +243,7 @@ function createEngineDelivery(runa11yCoreInPage, { wrapErrors = true, inPageEngi
 }
 
 const SEND_ENGINE_AS = ['function', 'data'];
+const RETURN_AS = ['value', 'json'];
 
 /**
  * Scans through a driver, sending the engine only to a document that
@@ -255,16 +260,20 @@ const SEND_ENGINE_AS = ['function', 'data'];
  * function it runs, as a scan always did; `'data'` as an argument, loaded
  * with eval in the page, which a page that can't eval scans as `'function'`.
  *
+ * `returnAs: 'json'` has the page return the result as a JSON string, parsed
+ * here: for a driver whose own serialization of a large result is slower
+ * (Playwright). The result is the same; core keeps undefined out of it.
+ *
  * @param {(fn: Function, arg: object) => unknown} callInPage
  * @param {ReturnType<typeof createEngineDelivery>} delivery
  * @param {{ pageUrl, contextSelector, engineOptions, runOnly }} scanArgs
- * @param {{ sendEngineAs?: 'function' | 'data' }} [options]
+ * @param {{ sendEngineAs?: 'function' | 'data', holdStyleSheets?: boolean, returnAs?: 'value' | 'json' }} [options]
  */
 async function scanWithCachedEngine(
   callInPage,
   delivery,
   { pageUrl = null, contextSelector = null, engineOptions = null, runOnly = null },
-  { sendEngineAs = 'function', holdStyleSheets = false } = {}
+  { sendEngineAs = 'function', holdStyleSheets = false, returnAs = 'value' } = {}
 ) {
   if (!SEND_ENGINE_AS.includes(sendEngineAs)) {
     throw new TypeError(`scanWithCachedEngine(): sendEngineAs must be 'function' or 'data', not ${JSON.stringify(sendEngineAs)}.`);
@@ -272,7 +281,11 @@ async function scanWithCachedEngine(
   const requested = engineOptions && typeof engineOptions.locale === 'string' ? engineOptions.locale : null;
   const table = delivery.localeTable ? delivery.localeTable(requested) : null;
   const locale = table ? requested : null;
-  const scanArgs = { pageUrl, contextSelector, engineOptions, runOnly, holdStyleSheets: !!holdStyleSheets };
+  if (!RETURN_AS.includes(returnAs)) {
+    throw new TypeError(`scanWithCachedEngine(): returnAs must be 'value' or 'json', not ${JSON.stringify(returnAs)}.`);
+  }
+  const json = returnAs === 'json';
+  const scanArgs = { pageUrl, contextSelector, engineOptions, runOnly, holdStyleSheets: !!holdStyleSheets, json };
   const args = { id: delivery.id(), code: null, locale, table: null, ...scanArgs };
   let result = await callInPage(inPageCachedScan, args);
   if (isEngineNeeded(result)) {
@@ -288,7 +301,7 @@ async function scanWithCachedEngine(
         : await callInPage(delivery.installingScan(), { ...scanArgs, locale, table });
   }
   if (isEngineLoadFailed(result)) result = await callInPage(delivery.installingScan(), { ...scanArgs, locale, table });
-  return result;
+  return json && typeof result === 'string' ? JSON.parse(result) : result;
 }
 
 module.exports = {
