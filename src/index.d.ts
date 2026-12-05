@@ -175,6 +175,12 @@ export class A11yCoreBuilderBase {
   /** Packs from @surea11y/core/pack; the scan names them, and analyze() injects _packScript(). */
   withPacks(packs: PackLike | PackLike[]): this;
   reportOnly(outcomes: Outcome | Outcome[]): this;
+  /**
+   * For a gate that fails only on `fail`: leaves out the built-in rules core documents as never failing
+   * (core 1.19 and later), with the same fails. Not for reports: their criteria read as not evaluated and
+   * their cantTell findings are gone. A full scan with an older core or a pack named only by string.
+   */
+  failGate(enabled?: boolean): this;
   elementRef(enabled?: boolean): this;
   /** A picture of each element the scan flags, on its occurrences' `screenshot` field; `false` turns them off. Throws a TypeError with code INVALID_ENGINE_OPTIONS for an option it can't use. */
   screenshots(options?: ScreenshotOptions | boolean): this;
