@@ -408,6 +408,31 @@ class A11yCoreBuilderBase {
   }
 
   /**
+   * Runs withPacks()'s packs in a frame before its scan, sending their
+   * script only to a document that hasn't run it: `callInPage(fn, arg)`
+   * runs `fn(arg)` in the frame, `runScript(script)` runs the script there.
+   * A script from a core without pack script ids (before 1.19) is sent
+   * every time, as before. Nothing without packs.
+   */
+  async _registerPacks(callInPage, runScript) {
+    const script = this._packScript();
+    if (!script) return;
+    if (this._packScriptCheck === undefined) {
+      this._packScriptCheck = null;
+      try {
+        const { packScriptId, packScriptRegistered } = loadCorePack();
+        const id = typeof packScriptId === 'function' && typeof packScriptRegistered === 'function' ? packScriptId(script) : null;
+        if (id) this._packScriptCheck = { id, registered: packScriptRegistered };
+      } catch {
+        this._packScriptCheck = null;
+      }
+    }
+    const check = this._packScriptCheck;
+    if (check && (await callInPage(check.registered, check.id)) === true) return;
+    await runScript(script);
+  }
+
+  /**
    * Per-rule normalization step for `withCustomRules()`. Default behavior
    * (correct for Playwright/Puppeteer/Selenium/WebdriverIO, i.e. every
    * binding whose driver crosses a real serialization boundary --

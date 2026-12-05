@@ -597,3 +597,39 @@ test('_packScript(): one script per set of pack objects across builders, built a
     corePack.packScript = real;
   }
 });
+
+test('_registerPacks(): sends the pack script only to a document that hasn\'t run it', { skip: typeof require('@surea11y/core/pack').packScriptRegistered === 'function' ? false : 'needs @surea11y/core 1.19 or later' }, async () => {
+  const { JSDOM } = require('jsdom');
+  const dom = new JSDOM('<!doctype html><p>x</p>', { runScripts: 'outside-only' });
+  try {
+    const b = new A11yCoreBuilderBase();
+    b._packs = [{ name: '@acme/one', version: '1.0.0', namespace: 'acme', core: '>=1.11.0', rules: [] }];
+    let sent = 0;
+    const callInPage = async (fn, arg) => dom.window.eval('(' + fn.toString() + ')')(arg);
+    const runScript = async (script) => { sent += 1; dom.window.eval(script); };
+    await b._registerPacks(callInPage, runScript);
+    await b._registerPacks(callInPage, runScript);
+    await new A11yCoreBuilderBase().withPacks(b._packs[0])._registerPacks(callInPage, runScript);
+    assert.strictEqual(sent, 1);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test('_registerPacks(): a script without an id is sent every time; nothing without packs', async () => {
+  const corePack = require('@surea11y/core/pack');
+  const real = corePack.packScript;
+  corePack.packScript = () => '/* no id */';
+  try {
+    const b = new A11yCoreBuilderBase();
+    b._packs = [{ name: '@acme/noid', version: '1.0.0', rules: [] }];
+    let sent = 0;
+    const callInPage = async () => assert.fail('no check without an id');
+    await b._registerPacks(callInPage, async () => { sent += 1; });
+    await b._registerPacks(callInPage, async () => { sent += 1; });
+    assert.strictEqual(sent, 2);
+    await new A11yCoreBuilderBase()._registerPacks(callInPage, async () => assert.fail('no packs'));
+  } finally {
+    corePack.packScript = real;
+  }
+});
