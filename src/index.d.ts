@@ -277,6 +277,62 @@ export function createInPageScan(runa11yCoreInPage: (...args: any[]) => unknown)
 /** Throws an EngineError when `value` is one returned by a createInPageScan() function; otherwise returns `value`. */
 export function rethrowEngineError<T>(value: T): T;
 
+/** The global a page keeps the engine under between scans. */
+export const ENGINE_SLOT_KEY: '__surea11yEngine';
+/** The key inPageCachedScan() answers under when the page holds no engine and none was sent. */
+export const ENGINE_NEEDED_KEY: '__surea11yEngineNeeded';
+/** The key inPageCachedScan() answers under when the page can't load the engine. */
+export const ENGINE_LOAD_FAILED_KEY: '__surea11yEngineLoadFailed';
+
+/** The engine's source with each non-ASCII character as \x01 and four hex digits. */
+export function encodeEngineSource(source: string): string;
+export function decodeEngineSource(encoded: string): string;
+
+/** The scan's arguments, as one object. */
+export interface EngineScanArgs {
+  pageUrl?: string | null;
+  contextSelector?: string | string[] | null;
+  engineOptions?: Record<string, unknown> | null;
+  runOnly?: Record<string, unknown> | string | string[] | null;
+}
+
+/** The engine as a binding sends it to a page once per document. Each part is built on first use. */
+export interface EngineDelivery {
+  /** Names this build of the engine. */
+  id(): string;
+  /** The engine's source, encoded for inPageCachedScan(). */
+  code(): string;
+  /** A scan taking one EngineScanArgs, with the engine in its own source, that keeps the engine for later scans. */
+  installingScan(): (args: EngineScanArgs) => unknown;
+}
+
+/**
+ * The engine to send once per document: createInPageScan()'s wrapper, or
+ * with `wrapErrors: false` core's function as it is.
+ */
+export function createEngineDelivery(
+  runa11yCoreInPage: (...args: any[]) => unknown,
+  options?: { wrapErrors?: boolean }
+): EngineDelivery;
+
+/** Runs in the page: scans with the engine it holds, or loads it from `code`. Self-contained. */
+export function inPageCachedScan(args: EngineScanArgs & { id: string; code: string | null }): unknown;
+
+export function isEngineNeeded(value: unknown): boolean;
+export function isEngineLoadFailed(value: unknown): boolean;
+
+/**
+ * Scans through `callInPage`, sending the engine only to a document that
+ * doesn't hold it yet: in a function's source (`'function'`, the default), or
+ * as an argument loaded with eval (`'data'`), whichever the driver sends faster.
+ */
+export function scanWithCachedEngine(
+  callInPage: (fn: (arg: any) => unknown, arg: any) => unknown,
+  delivery: EngineDelivery,
+  scanArgs: EngineScanArgs,
+  options?: { sendEngineAs?: 'function' | 'data' }
+): Promise<unknown>;
+
 /** The parts of a scan result formatFailures() and getScanGaps() read (core's ScanResult has more). */
 export interface ScanResultLike {
   checksResults: ReadonlyArray<object>;
