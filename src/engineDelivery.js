@@ -1,10 +1,10 @@
 'use strict';
 
-const { createInPageScan, toEngineErrorPayload } = require('./engineErrors');
+const { toEngineErrorPayload } = require('./engineErrors');
 const { toReconstructableSource } = require('./customRuleReconstruction');
 
 // Where a page keeps the engine between scans, and the keys inPageCachedScan()
-// answers under when it has no engine to run.
+// answers under when it can't scan yet.
 const ENGINE_SLOT_KEY = '__surea11yEngine';
 const ENGINE_NEEDED_KEY = '__surea11yEngineNeeded';
 const ENGINE_LOAD_FAILED_KEY = '__surea11yEngineLoadFailed';
@@ -13,7 +13,7 @@ const ENGINE_LOAD_FAILED_KEY = '__surea11yEngineLoadFailed';
 // digits. One non-ASCII character makes a driver protocol carry the whole
 // string as two-byte text, which is most of the cost of sending the engine.
 function encodeEngineSource(source) {
-  return source.replace(/[\x01\u0080-￿]/g, (c) => '\x01' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  return source.replace(/[\x01\u0080-\uffff]/g, (c) => '\x01' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 }
 
 function decodeEngineSource(encoded) {
@@ -34,32 +34,43 @@ function sourceId(source) {
  * Runs in the page: must use nothing from outside its own body. Scans with
  * the engine the page already holds under `args.id`, or, given
  * `args.code`, loads it, keeps it for later scans in the same document and
- * scans. Without an engine and without `args.code` it returns
- * `{ __surea11yEngineNeeded: true }`; when the page can't load it (no
- * working eval, a CSP that forbids it) it returns
- * `{ __surea11yEngineLoadFailed: message }`.
+ * scans (decoding it first when `args.encoded`). `args.locale` names a dictionary the scan reads (core's
+ * in-page-engine), kept beside the engine once `args.table` brings it.
+ * Missing the engine or the dictionary, it returns
+ * `{ __surea11yEngineNeeded: true, engine, locale }` saying which; when the
+ * page can't load the engine (no working eval, a CSP that forbids it) it
+ * returns `{ __surea11yEngineLoadFailed: message }`.
  */
 function inPageCachedScan(args) {
   const slotKey = '__surea11yEngine';
   const g = typeof globalThis === 'object' ? globalThis : window;
   const slot = g[slotKey];
-  let scan = slot && slot.id === args.id && typeof slot.scan === 'function' ? slot.scan : null;
+  const held = slot && slot.id === args.id && typeof slot.scan === 'function';
+  let scan = held ? slot.scan : null;
+  let tables = held && slot.tables && typeof slot.tables === 'object' ? slot.tables : {};
+  const wantsTable = typeof args.locale === 'string' && !Object.prototype.hasOwnProperty.call(tables, args.locale);
+  if (!scan && typeof args.code !== 'string') return { __surea11yEngineNeeded: true, engine: true, locale: wantsTable };
+  if (wantsTable && typeof args.table !== 'string') return { __surea11yEngineNeeded: true, engine: false, locale: true };
   if (!scan) {
-    if (typeof args.code !== 'string') return { __surea11yEngineNeeded: true };
     try {
-      const source = args.code.replace(/\x01([0-9a-f]{4})/g, (m, hex) => String.fromCharCode(parseInt(hex, 16)));
+      const source = args.encoded
+        ? args.code.replace(/\x01([0-9a-f]{4})/g, (m, hex) => String.fromCharCode(parseInt(hex, 16)))
+        : args.code;
       scan = (0, eval)(source);
     } catch (e) {
       return { __surea11yEngineLoadFailed: String((e && e.message) || e) };
     }
     if (typeof scan !== 'function') return { __surea11yEngineLoadFailed: 'the engine did not load as a function' };
+    tables = {};
     try {
-      Object.defineProperty(g, slotKey, { value: { id: args.id, scan }, configurable: true, writable: true, enumerable: false });
+      Object.defineProperty(g, slotKey, { value: { id: args.id, scan, tables }, configurable: true, writable: true, enumerable: false });
     } catch (e) {
       // A global that can't take the slot: this scan still runs, the next loads again.
     }
   }
-  return scan(args.pageUrl, args.contextSelector, args.engineOptions, args.runOnly);
+  if (wantsTable) tables[args.locale] = JSON.parse(args.table);
+  const messages = typeof args.locale === 'string' ? tables[args.locale] : undefined;
+  return scan(args.pageUrl, args.contextSelector, args.engineOptions, args.runOnly, messages);
 }
 
 function isEngineNeeded(value) {
@@ -70,71 +81,106 @@ function isEngineLoadFailed(value) {
   return !!(value && typeof value === 'object' && typeof value[ENGINE_LOAD_FAILED_KEY] === 'string');
 }
 
+// The source of a function wrapping `run` so an engine error comes back as
+// a plain object (rethrowEngineError() throws it again in Node).
+function errorWrapperSource() {
+  return (
+    'function surea11yInPageScan(pageUrl, contextSelector, engineOptions, runOnly, messages) {\n' +
+    '    try {\n' +
+    '      return run(pageUrl, contextSelector, engineOptions, runOnly, messages);\n' +
+    '    } catch (e) {\n' +
+    '      const payload = toPayload(e);\n' +
+    '      if (!payload) throw e;\n' +
+    '      return payload;\n' +
+    '    }\n' +
+    '  }'
+  );
+}
+
 /**
  * The engine as a binding sends it to a page once per document. With
- * `wrapErrors` (the default) it is createInPageScan()'s wrapper, whose
- * engine errors come back as plain objects for rethrowEngineError(); without
- * it, core's function as it is, for a binding that runs in the page's own
- * JavaScript (Cypress) and gets the errors thrown.
+ * `wrapErrors` (the default) its engine errors come back as plain objects
+ * for rethrowEngineError(); without it, core's function as it is, for a
+ * binding that runs in the page's own JavaScript (Cypress) and gets the
+ * errors thrown.
+ *
+ * Given `inPageEngine` (`@surea11y/core/in-page-engine`, core 1.19 and
+ * later), it sends core's build: minified, ASCII only, English built in,
+ * other locales' dictionaries on demand. Otherwise it sends
+ * `runa11yCoreInPage`'s own source.
  *
  * Everything is built on first use and kept: `id()` names this build of the
- * engine, `code()` is its source encoded for inPageCachedScan(), and
- * `installingScan()` is a scan taking one `{ pageUrl, contextSelector,
- * engineOptions, runOnly }` argument, with the engine in its own source,
- * that also keeps the engine for later scans: no eval in the page.
+ * engine, `code()` is the expression inPageCachedScan() loads (encoded
+ * when it isn't ASCII, as `encoded()` says),
+ * `localeTable(locale)` the dictionary a scan in `locale` reads (null when
+ * it needs none), and `installingScan()` a scan with the engine in its own
+ * source that also keeps it for later scans: no eval in the page.
  *
  * @param {Function} runa11yCoreInPage core's export of that name
- * @param {{ wrapErrors?: boolean }} [options]
+ * @param {{ wrapErrors?: boolean, inPageEngine?: { id: string, source(): string, localeSource(locale: string): string | null } | null }} [options]
  */
-function createEngineDelivery(runa11yCoreInPage, { wrapErrors = true } = {}) {
+function createEngineDelivery(runa11yCoreInPage, { wrapErrors = true, inPageEngine = null } = {}) {
   if (typeof runa11yCoreInPage !== 'function') {
     throw new TypeError('createEngineDelivery(): pass @surea11y/core\'s runa11yCoreInPage function.');
   }
-  let source = null;
+  const built = inPageEngine && typeof inPageEngine.source === 'function' && typeof inPageEngine.id === 'string' ? inPageEngine : null;
+  let engine = null;
   let code = null;
+  let encoded = false;
   let id = null;
   let installing = null;
-  const getSource = () => {
-    if (source === null) {
-      source = '(' + (wrapErrors ? createInPageScan(runa11yCoreInPage).toString() : toReconstructableSource(runa11yCoreInPage)) + ')';
-    }
-    return source;
+  const tables = new Map();
+  // The engine as one parenthesized function expression, which V8 compiles
+  // in one pass where it would preparse it first.
+  const getEngine = () => {
+    if (engine === null) engine = built ? built.source() : '(' + toReconstructableSource(runa11yCoreInPage) + ')';
+    return engine;
   };
+  const toPayload = '(' + toEngineErrorPayload.toString() + ')';
   return {
     id() {
-      if (id === null) id = sourceId(getSource());
+      if (id === null) id = built ? built.id + (wrapErrors ? '' : '-unwrapped') : sourceId(this.code());
       return id;
     },
     code() {
-      if (code === null) code = encodeEngineSource(getSource());
+      if (code === null) {
+        // Called at the top level of the eval, so the engine sits no deeper
+        // than in a scan that sends it every time.
+        const expression = wrapErrors
+          ? '(function (run, toPayload) {\n  return ' + errorWrapperSource() + ';\n})(' + getEngine() + ',\n' + toPayload + ')'
+          : getEngine();
+        encoded = /[^\x00-\x7f]/.test(expression);
+        code = encoded ? encodeEngineSource(expression) : expression;
+      }
       return code;
+    },
+    encoded() {
+      this.code();
+      return encoded;
+    },
+    localeTable(locale) {
+      if (!built || typeof built.localeSource !== 'function' || typeof locale !== 'string' || !locale) return null;
+      if (!tables.has(locale)) tables.set(locale, built.localeSource(locale));
+      return tables.get(locale);
     },
     installingScan() {
       if (installing === null) {
-        // The engine sits as deep as in createInPageScan()'s wrapper: each
-        // function around it costs V8 another pass over its 5.6 MB.
         const scan = wrapErrors
-          ? '  const toPayload = (' + toEngineErrorPayload.toString() + ');\n' +
-            '  const scan = function surea11yInPageScan(pageUrl, contextSelector, engineOptions, runOnly) {\n' +
-            '    try {\n' +
-            '      return run(pageUrl, contextSelector, engineOptions, runOnly);\n' +
-            '    } catch (e) {\n' +
-            '      const payload = toPayload(e);\n' +
-            '      if (!payload) throw e;\n' +
-            '      return payload;\n' +
-            '    }\n' +
-            '  };\n'
+          ? '  const toPayload = ' + toPayload + ';\n  const scan = ' + errorWrapperSource() + ';\n'
           : '  const scan = run;\n';
         // eslint-disable-next-line no-new-func
         installing = new Function(
           'return function surea11yInstallingScan(args) {\n' +
-            '  const run = (' + toReconstructableSource(runa11yCoreInPage) + ');\n' +
+            '  const run = ' + getEngine() + ';\n' +
             scan +
+            '  const tables = {};\n' +
+            "  if (typeof args.locale === 'string' && typeof args.table === 'string') tables[args.locale] = JSON.parse(args.table);\n" +
             "  const g = typeof globalThis === 'object' ? globalThis : window;\n" +
             '  try {\n' +
-            "    Object.defineProperty(g, '" + ENGINE_SLOT_KEY + "', { value: { id: " + JSON.stringify(this.id()) + ', scan }, configurable: true, writable: true, enumerable: false });\n' +
+            "    Object.defineProperty(g, '" + ENGINE_SLOT_KEY + "', { value: { id: " + JSON.stringify(this.id()) + ', scan, tables }, configurable: true, writable: true, enumerable: false });\n' +
             '  } catch (e) {}\n' +
-            '  return scan(args.pageUrl, args.contextSelector, args.engineOptions, args.runOnly);\n' +
+            "  const messages = typeof args.locale === 'string' ? tables[args.locale] : undefined;\n" +
+            '  return scan(args.pageUrl, args.contextSelector, args.engineOptions, args.runOnly, messages);\n' +
             '}'
         )();
       }
@@ -150,9 +196,10 @@ const SEND_ENGINE_AS = ['function', 'data'];
  * doesn't hold it yet. `callInPage(fn, arg)` runs `fn(arg)` in the page or
  * frame being scanned and resolves to what it returns. The first call sends
  * only the arguments; a document without the engine (a new page, a
- * navigation, a frame, another engine build) gets it on a second call.
- * Resolves to the scan's result, still to be passed through
- * rethrowEngineError() when the delivery wraps errors.
+ * navigation, a frame, another engine build), or without the dictionary of
+ * the scan's locale, gets it on a second call. Resolves to the scan's
+ * result, still to be passed through rethrowEngineError() when the delivery
+ * wraps errors.
  *
  * `sendEngineAs` is how that second call carries the engine, whichever the
  * driver sends faster: `'function'` (the default) in the source of the
@@ -173,16 +220,25 @@ async function scanWithCachedEngine(
   if (!SEND_ENGINE_AS.includes(sendEngineAs)) {
     throw new TypeError(`scanWithCachedEngine(): sendEngineAs must be 'function' or 'data', not ${JSON.stringify(sendEngineAs)}.`);
   }
+  const requested = engineOptions && typeof engineOptions.locale === 'string' ? engineOptions.locale : null;
+  const table = delivery.localeTable ? delivery.localeTable(requested) : null;
+  const locale = table ? requested : null;
   const scanArgs = { pageUrl, contextSelector, engineOptions, runOnly };
-  const args = { id: delivery.id(), code: null, ...scanArgs };
+  const args = { id: delivery.id(), code: null, locale, table: null, ...scanArgs };
   let result = await callInPage(inPageCachedScan, args);
   if (isEngineNeeded(result)) {
+    const needsEngine = result.engine !== false;
     result =
-      sendEngineAs === 'data'
-        ? await callInPage(inPageCachedScan, { ...args, code: delivery.code() })
-        : await callInPage(delivery.installingScan(), scanArgs);
+      sendEngineAs === 'data' || !needsEngine
+        ? await callInPage(inPageCachedScan, {
+          ...args,
+          code: needsEngine ? delivery.code() : null,
+          encoded: needsEngine && delivery.encoded(),
+          table
+        })
+        : await callInPage(delivery.installingScan(), { ...scanArgs, locale, table });
   }
-  if (isEngineLoadFailed(result)) result = await callInPage(delivery.installingScan(), scanArgs);
+  if (isEngineLoadFailed(result)) result = await callInPage(delivery.installingScan(), { ...scanArgs, locale, table });
   return result;
 }
 

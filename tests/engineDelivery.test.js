@@ -183,7 +183,7 @@ test('inPageCachedScan(): asks for the engine, reports a load failure, and keeps
     assert.ok(isEngineNeeded(run({ id: 'x', code: null })));
     assert.ok(isEngineLoadFailed(run({ id: 'x', code: '(' })));
     assert.ok(isEngineLoadFailed(run({ id: 'x', code: '42' })));
-    assert.deepStrictEqual(viaJson(run({ id: 'x', code: encodeEngineSource('(() => ({ ok: "é" }))') })), { ok: 'é' });
+    assert.deepStrictEqual(viaJson(run({ id: 'x', code: encodeEngineSource('(() => ({ ok: "é" }))'), encoded: true })), { ok: 'é' });
     assert.ok(!Object.keys(page.window).includes(ENGINE_SLOT_KEY));
     assert.strictEqual(page.window[ENGINE_SLOT_KEY].id, 'x');
   } finally {
@@ -213,9 +213,92 @@ test('createEngineDelivery({ wrapErrors: false }): core\'s function as it is, it
   const page = openPage();
   try {
     const run = page.window.eval('(' + inPageCachedScan.toString() + ')');
-    const args = { id: delivery.id(), code: delivery.code(), pageUrl: null, contextSelector: null, engineOptions: {} };
+    const args = { id: delivery.id(), code: delivery.code(), encoded: delivery.encoded(), pageUrl: null, contextSelector: null, engineOptions: {} };
     assert.deepStrictEqual(outcomes(viaJson(run({ ...args, runOnly: IMG_ONLY }))), [['img-alt-present', 'fail']]);
     assert.throws(() => run({ ...args, code: null, runOnly: { includeRuleIds: ['img-alt-presnet'] } }), (err) => err.code === 'INVALID_RUN_ONLY');
+  } finally {
+    page.close();
+  }
+});
+
+// Core's build of the engine for drivers (core 1.19 and later).
+let inPageEngine = null;
+try {
+  ({ inPageEngine } = require('@surea11y/core/in-page-engine'));
+} catch (e) {
+  inPageEngine = null;
+}
+const skipBuild = inPageEngine ? false : 'needs @surea11y/core 1.19 or later';
+const JA = { pageUrl: null, contextSelector: null, engineOptions: { locale: 'ja' }, runOnly: IMG_ONLY };
+const titles = (result) => result.checksResults.map((r) => [r.ruleId, r.outcome, r.title]);
+
+test('createEngineDelivery({ inPageEngine }): core\'s id and ASCII source, with no encoding', { skip: skipBuild }, () => {
+  const delivery = createEngineDelivery(core.runa11yCoreInPage, { inPageEngine });
+  assert.strictEqual(delivery.id(), inPageEngine.id);
+  assert.match(delivery.code(), /^[\x00-\x7f]*$/);
+  assert.strictEqual(delivery.encoded(), false);
+  assert.strictEqual(delivery.localeTable('en'), null);
+  assert.strictEqual(delivery.localeTable('ja'), inPageEngine.localeSource('ja'));
+});
+
+for (const sendEngineAs of ['function', 'data']) {
+  const opts = { sendEngineAs };
+
+  test(`scanWithCachedEngine(${sendEngineAs}, inPageEngine): same result as runa11yCoreInPage, in English and in Japanese`, { skip: skipBuild }, async () => {
+    const built = createEngineDelivery(core.runa11yCoreInPage, { inPageEngine });
+    const own = createEngineDelivery(core.runa11yCoreInPage);
+    for (const engineOptions of [{}, { locale: 'ja' }, { locale: 'de-AT' }]) {
+      const args = { ...JA, engineOptions };
+      const results = [];
+      for (const delivery of [own, built]) {
+        const page = openPage();
+        try {
+          results.push(rethrowEngineError(await scanWithCachedEngine(page.callInPage, delivery, args, opts)));
+        } finally {
+          page.close();
+        }
+      }
+      assert.deepStrictEqual(titles(results[1]), titles(results[0]), JSON.stringify(engineOptions));
+    }
+  });
+
+  test(`scanWithCachedEngine(${sendEngineAs}, inPageEngine): a locale's dictionary is sent once per document, without the engine again`, { skip: skipBuild }, async () => {
+    const delivery = createEngineDelivery(core.runa11yCoreInPage, { inPageEngine });
+    const page = openPage();
+    try {
+      const en = rethrowEngineError(await scanWithCachedEngine(page.callInPage, delivery, { ...JA, engineOptions: {} }, opts));
+      const tableSends = () => page.sent.filter((c) => typeof c.arg.table === 'string').length;
+      const engineCount = engineSends(page);
+      const ja = rethrowEngineError(await scanWithCachedEngine(page.callInPage, delivery, JA, opts));
+      assert.strictEqual(engineSends(page), engineCount);
+      assert.strictEqual(tableSends(), 1);
+      const again = rethrowEngineError(await scanWithCachedEngine(page.callInPage, delivery, JA, opts));
+      assert.strictEqual(tableSends(), 1);
+      assert.deepStrictEqual(titles(again), titles(ja));
+      assert.notStrictEqual(titles(ja)[0][2], titles(en)[0][2]);
+    } finally {
+      page.close();
+    }
+  });
+
+  test(`scanWithCachedEngine(${sendEngineAs}, inPageEngine): an engine error keeps its code`, { skip: skipBuild }, async () => {
+    const delivery = createEngineDelivery(core.runa11yCoreInPage, { inPageEngine });
+    const page = openPage();
+    try {
+      const returned = await scanWithCachedEngine(page.callInPage, delivery, { runOnly: { includeRuleIds: ['img-alt-presnet'] } }, opts);
+      assert.throws(() => rethrowEngineError(returned), (err) => err instanceof EngineError && err.code === 'INVALID_RUN_ONLY');
+    } finally {
+      page.close();
+    }
+  });
+}
+
+test('inPageCachedScan(): code that was not encoded is loaded as it is, a \x01 and hex digits included', () => {
+  const page = openPage();
+  try {
+    const run = page.window.eval('(' + inPageCachedScan.toString() + ')');
+    const code = '(() => ({ marker: "\x01' + '00e9" }))';
+    assert.deepStrictEqual(viaJson(run({ id: 'y', code, encoded: false })), { marker: '\x01' + '00e9' });
   } finally {
     page.close();
   }
