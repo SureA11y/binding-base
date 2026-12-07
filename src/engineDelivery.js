@@ -8,6 +8,7 @@ const { toReconstructableSource } = require('./customRuleReconstruction');
 const ENGINE_SLOT_KEY = '__surea11yEngine';
 const ENGINE_NEEDED_KEY = '__surea11yEngineNeeded';
 const ENGINE_LOAD_FAILED_KEY = '__surea11yEngineLoadFailed';
+const STYLE_SHEETS_NEEDED_KEY = '__surea11yStyleSheetsNeeded';
 
 // Each non-ASCII character (and the marker itself) as \x01 plus four hex
 // digits. One non-ASCII character makes a driver protocol carry the whole
@@ -66,10 +67,51 @@ function withHeldStyleSheets(engineOptions) {
  * `{ __surea11yEngineNeeded: true, engine, locale }` saying which; when the
  * page can't load the engine (no working eval, a CSP that forbids it) it
  * returns `{ __surea11yEngineLoadFailed: message }`.
+ * With `args.styleSheets` ({ skipHeld }), it first lists the style sheets
+ * the page can't read, as findUnreadableStyleSheets(skipHeld) does; when
+ * there are any it returns `{ __surea11yStyleSheetsNeeded: hrefs }` instead
+ * of scanning.
  */
 function inPageCachedScan(args) {
   const slotKey = '__surea11yEngine';
   const g = typeof globalThis === 'object' ? globalThis : window;
+  if (args.styleSheets) {
+    // findUnreadableStyleSheets() of styleSheets.js, kept the same by a test.
+    function findUnreadableStyleSheets(skipHeld) {
+      const hrefs = [];
+      const heldStore = skipHeld ? globalThis.__surea11yStyleSheets : null;
+      const held = heldStore && typeof heldStore === 'object' ? heldStore : null;
+      function visit(sheet, depth) {
+        if (!sheet || depth > 10) return;
+        let rules;
+        try {
+          rules = sheet.cssRules;
+        } catch {
+          rules = null;
+        }
+        if (!rules) {
+          const known = held && Object.prototype.hasOwnProperty.call(held, sheet.href);
+          if (sheet.href && !known && hrefs.indexOf(sheet.href) === -1) hrefs.push(sheet.href);
+          return;
+        }
+        for (const rule of Array.from(rules)) if (rule && rule.type === 3) visit(rule.styleSheet, depth + 1);
+      }
+      // Document's own getter: an element named "styleSheets" shadows
+      // document.styleSheets.
+      const getter = Object.getOwnPropertyDescriptor(Document.prototype, 'styleSheets');
+      const list = getter && getter.get ? getter.get.call(document) : [];
+      for (const sheet of Array.from(list || [])) visit(sheet, 0);
+      return hrefs;
+    }
+    let hrefs = [];
+    try {
+      hrefs = findUnreadableStyleSheets(!!args.styleSheets.skipHeld);
+    } catch (e) {
+      // As when the probe fails on its own: the scan goes on with what it was given.
+      hrefs = [];
+    }
+    if (hrefs.length) return { __surea11yStyleSheetsNeeded: hrefs };
+  }
   const slot = g[slotKey];
   const held = slot && slot.id === args.id && typeof slot.scan === 'function';
   let scan = held ? slot.scan : null;
@@ -125,6 +167,10 @@ function inPageCachedScan(args) {
 
 function isEngineNeeded(value) {
   return !!(value && typeof value === 'object' && value[ENGINE_NEEDED_KEY] === true);
+}
+
+function isStyleSheetsNeeded(value) {
+  return !!(value && typeof value === 'object' && Array.isArray(value[STYLE_SHEETS_NEEDED_KEY]));
 }
 
 function isEngineLoadFailed(value) {
@@ -264,16 +310,22 @@ const RETURN_AS = ['value', 'json'];
  * here: for a driver whose own serialization of a large result is slower
  * (Playwright). The result is the same; core keeps undefined out of it.
  *
+ * `styleSheets: { skipHeld, resolve }` has the first call list the style
+ * sheets the page can't read (inPageCachedScan()) and scan only when there
+ * is none; otherwise `resolve(hrefs)` gives the engine options to scan with
+ * and the scan follows. A separate probe's round trip is then made only when
+ * there are sheets to fetch.
+ *
  * @param {(fn: Function, arg: object) => unknown} callInPage
  * @param {ReturnType<typeof createEngineDelivery>} delivery
  * @param {{ pageUrl, contextSelector, engineOptions, runOnly }} scanArgs
- * @param {{ sendEngineAs?: 'function' | 'data', holdStyleSheets?: boolean, returnAs?: 'value' | 'json' }} [options]
+ * @param {{ sendEngineAs?: 'function' | 'data', holdStyleSheets?: boolean, returnAs?: 'value' | 'json', styleSheets?: { skipHeld: boolean, resolve: (hrefs: string[]) => Promise<object> } }} [options]
  */
 async function scanWithCachedEngine(
   callInPage,
   delivery,
   { pageUrl = null, contextSelector = null, engineOptions = null, runOnly = null },
-  { sendEngineAs = 'function', holdStyleSheets = false, returnAs = 'value' } = {}
+  { sendEngineAs = 'function', holdStyleSheets = false, returnAs = 'value', styleSheets = null } = {}
 ) {
   if (!SEND_ENGINE_AS.includes(sendEngineAs)) {
     throw new TypeError(`scanWithCachedEngine(): sendEngineAs must be 'function' or 'data', not ${JSON.stringify(sendEngineAs)}.`);
@@ -286,8 +338,17 @@ async function scanWithCachedEngine(
   }
   const json = returnAs === 'json';
   const scanArgs = { pageUrl, contextSelector, engineOptions, runOnly, holdStyleSheets: !!holdStyleSheets, json };
-  const args = { id: delivery.id(), code: null, locale, table: null, ...scanArgs };
-  let result = await callInPage(inPageCachedScan, args);
+  let args = { id: delivery.id(), code: null, locale, table: null, ...scanArgs };
+  const probe = styleSheets && typeof styleSheets.resolve === 'function' ? styleSheets : null;
+  let result = await callInPage(
+    inPageCachedScan,
+    probe ? { ...args, styleSheets: { skipHeld: !!probe.skipHeld } } : args
+  );
+  if (probe && isStyleSheetsNeeded(result)) {
+    scanArgs.engineOptions = await probe.resolve(result[STYLE_SHEETS_NEEDED_KEY]);
+    args = { ...args, engineOptions: scanArgs.engineOptions };
+    result = await callInPage(inPageCachedScan, args);
+  }
   if (isEngineNeeded(result)) {
     const needsEngine = result.engine !== false;
     result =
@@ -308,11 +369,13 @@ module.exports = {
   ENGINE_SLOT_KEY,
   ENGINE_NEEDED_KEY,
   ENGINE_LOAD_FAILED_KEY,
+  STYLE_SHEETS_NEEDED_KEY,
   encodeEngineSource,
   decodeEngineSource,
   createEngineDelivery,
   inPageCachedScan,
   isEngineNeeded,
   isEngineLoadFailed,
+  isStyleSheetsNeeded,
   scanWithCachedEngine
 };

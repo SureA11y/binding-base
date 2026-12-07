@@ -239,6 +239,14 @@ export class A11yCoreBuilderBase {
   _coreAddHowToCheck(): ((result: any, options?: { packs?: unknown[] }) => any) | null;
   /** The screenshots step, once per scanned frame, after the scan and before reportOnly(); does nothing unless screenshots() was called. */
   _captureScreenshots<T>(result: T, frame: unknown, framePath?: FramePathStep[]): Promise<T>;
+  /** A frame's scan through scanWithCachedEngine(), with the sheets the frame can't read fetched as _styleSheetEngineOptions() fetches them, checked in the scan's own call. */
+  _scanWithStyleSheets(
+    frame: unknown,
+    callInPage: (fn: (arg: any) => unknown, arg: any) => unknown,
+    delivery: EngineDelivery,
+    scanArgs: EngineScanArgs,
+    deliveryOptions?: { sendEngineAs?: 'function' | 'data'; holdStyleSheets?: boolean; returnAs?: 'value' | 'json' }
+  ): Promise<unknown>;
   /** Implemented by a binding that takes screenshots: run `fn(...args)` in `frame` and resolve to its result. */
   _evaluateInFrame?(frame: unknown, fn: (...args: any[]) => unknown, args: unknown[]): Promise<unknown>;
   /** Implemented by a binding that takes screenshots: a PNG of `box`, CSS pixels relative to the top-level viewport. */
@@ -343,6 +351,9 @@ export function inPageCachedScan(
 
 export function isEngineNeeded(value: unknown): boolean;
 export function isEngineLoadFailed(value: unknown): boolean;
+/** Whether inPageCachedScan() answered with the style sheets the page can't read instead of scanning. */
+export function isStyleSheetsNeeded(value: unknown): boolean;
+export const STYLE_SHEETS_NEEDED_KEY: '__surea11yStyleSheetsNeeded';
 
 /**
  * Scans through `callInPage`, sending the engine only to a document that
@@ -353,7 +364,13 @@ export function scanWithCachedEngine(
   callInPage: (fn: (arg: any) => unknown, arg: any) => unknown,
   delivery: EngineDelivery,
   scanArgs: EngineScanArgs,
-  options?: { sendEngineAs?: 'function' | 'data'; holdStyleSheets?: boolean; returnAs?: 'value' | 'json' }
+  options?: {
+    sendEngineAs?: 'function' | 'data';
+    holdStyleSheets?: boolean;
+    returnAs?: 'value' | 'json';
+    /** The first call lists the sheets the page can't read; with any, `resolve(hrefs)` gives the options to scan with. */
+    styleSheets?: { skipHeld: boolean; resolve: (hrefs: string[]) => Promise<Record<string, unknown>> } | null;
+  }
 ): Promise<unknown>;
 
 /** The parts of a scan result formatFailures() and getScanGaps() read (core's ScanResult has more). */
