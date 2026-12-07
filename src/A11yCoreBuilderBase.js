@@ -6,6 +6,7 @@ const { getScanGaps } = require('./scanGaps');
 const { getScanNotes } = require('./scanNotes');
 const { normalizeScreenshotOptions, captureScreenshots } = require('./screenshots');
 const { findUnreadableStyleSheets, fetchStyleSheetTexts } = require('./styleSheets');
+const { scanWithCachedEngine } = require('./engineDelivery');
 
 const { VALID_OUTCOMES } = require('./review');
 
@@ -632,25 +633,73 @@ class A11yCoreBuilderBase {
     try {
       if (!this._coreReadsStyleSheetTexts()) return given;
       const hrefs = await this._evaluateInFrame(frame, findUnreadableStyleSheets, [heldInPage]);
-      const have = Array.isArray(given.styleSheetTexts) ? given.styleSheetTexts : [];
-      const wanted = (Array.isArray(hrefs) ? hrefs : []).filter((h) => !have.some((s) => s && s.href === h));
-      if (!wanted.length) return given;
-      const fetched = await fetchStyleSheetTexts(wanted, {
-        fetch: this._styleSheetFetch || globalThis.fetch,
-        ...(budget !== null ? { deadline: started + budget / 2 } : {})
-      });
-      let options = fetched.length ? { ...given, styleSheetTexts: have.concat(fetched) } : given;
-      if (budget !== null) {
-        // What is left, never 0, which core reads as no budget.
-        const left = Math.max(budget - (Date.now() - started), MIN_BUDGET_MS);
-        if (left < budget) options = { ...options, timeBudgetMs: left };
-        this._recordStyleSheetBudget(frame, { budget, notRead: Array.isArray(fetched.notRead) ? fetched.notRead.slice() : [] });
-      }
-      return options;
+      return await this._withFetchedStyleSheets(frame, given, hrefs, budget, started);
     } catch {
       this._recordStyleSheetBudget(frame, null);
       return given;
     }
+  }
+
+  // The engine options with the texts of `hrefs`, the sheets the page can't
+  // read, fetched from Node (_styleSheetEngineOptions()).
+  async _withFetchedStyleSheets(frame, given, hrefs, budget, started) {
+    const have = Array.isArray(given.styleSheetTexts) ? given.styleSheetTexts : [];
+    const wanted = (Array.isArray(hrefs) ? hrefs : []).filter((h) => !have.some((s) => s && s.href === h));
+    if (!wanted.length) return given;
+    const fetched = await fetchStyleSheetTexts(wanted, {
+      fetch: this._styleSheetFetch || globalThis.fetch,
+      ...(budget !== null ? { deadline: started + budget / 2 } : {})
+    });
+    let options = fetched.length ? { ...given, styleSheetTexts: have.concat(fetched) } : given;
+    if (budget !== null) {
+      // What is left, never 0, which core reads as no budget.
+      const left = Math.max(budget - (Date.now() - started), MIN_BUDGET_MS);
+      if (left < budget) options = { ...options, timeBudgetMs: left };
+      this._recordStyleSheetBudget(frame, { budget, notRead: Array.isArray(fetched.notRead) ? fetched.notRead.slice() : [] });
+    }
+    return options;
+  }
+
+  /**
+   * A frame's scan through scanWithCachedEngine(), with the style sheets it
+   * can't read fetched as _styleSheetEngineOptions() fetches them, for a
+   * subclass's analyze() to call in place of the two: the scan's own call
+   * lists the sheets, so a page with none to fetch is scanned in one round
+   * trip instead of two. `scanArgs` and `deliveryOptions` are
+   * scanWithCachedEngine()'s; `deliveryOptions.holdStyleSheets` is
+   * _styleSheetEngineOptions()'s `heldInPage`.
+   */
+  async _scanWithStyleSheets(frame, callInPage, delivery, scanArgs, deliveryOptions = {}) {
+    const given = scanArgs.engineOptions || {};
+    this._recordStyleSheetBudget(frame, null);
+    const scan = (styleSheets) =>
+      scanWithCachedEngine(
+        callInPage,
+        delivery,
+        { ...scanArgs, engineOptions: given },
+        styleSheets ? { ...deliveryOptions, styleSheets } : deliveryOptions
+      );
+    if (!this._fetchStyleSheets || typeof this._evaluateInFrame !== 'function') return scan(null);
+    const budget = readTimeBudget(given.timeBudgetMs);
+    const started = Date.now();
+    let reads;
+    try {
+      reads = this._coreReadsStyleSheetTexts();
+    } catch {
+      reads = false;
+    }
+    if (!reads) return scan(null);
+    return scan({
+      skipHeld: !!deliveryOptions.holdStyleSheets,
+      resolve: async (hrefs) => {
+        try {
+          return await this._withFetchedStyleSheets(frame, given, hrefs, budget, started);
+        } catch {
+          this._recordStyleSheetBudget(frame, null);
+          return given;
+        }
+      }
+    });
   }
 
   // The latest record, as before, and the same by frame, so a binding that
