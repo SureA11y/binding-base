@@ -43,7 +43,7 @@ Extracted once five real consumers existed and the duplication was actually cost
   // ['wcag-1.1.1-non-text-content', 'wcag-1.2.1-audio-only-video-only-prerecorded', ...]
   ```
 
-  They need `@surea11y/core` 1.12.0 or later, installed beside the binding (every binding depends on it); an older or missing core throws an error saying so.
+  They need `@surea11y/core` 1.12.0 or later, installed beside the binding (every binding needs it); an older or missing core throws an error saying so.
 - **`_normalizeCustomRule(rule)`** — the one real point of behavioral divergence across bindings, exposed as an overridable hook. The default (correct for Playwright/Puppeteer/Selenium/WebdriverIO) stringifies a live `runInPage`/`applicability` function via `toReconstructableSource()`, since those drivers cross a real serialization boundary (`page.evaluate()`/`executeScript()`/`browser.execute()`) that can't carry a live `Function` reference. Cypress overrides this to a no-op passthrough, since its test code shares a browser tab with the page it's scanning and needs no stringification.
 - **`canReconstructAsFunction`/`toReconstructableSource`** — the reconstruction-verification helpers `_normalizeCustomRule`'s default uses, exported separately in case a binding needs them directly.
 - **`formatFailures`** — turns a `checksResults` array into a short, human-readable failure block, in the order a review takes. Framework-agnostic, no assertion-library dependency. See [below](#formatfailuresresultorchecks--outcomes-howtocheck-hookreasoncodes-).
@@ -271,7 +271,7 @@ Anything that actually touches a driver: the constructor's driver-handle validat
 }
 ```
 
-A project installs core beside the binding (`npm install @surea11y/core @surea11y/playwright`), so the binding and the project share one copy of the engine. The bindings list core under `dependencies` through 1.x and move it to `peerDependencies` in 2.0.
+A project installs core beside the binding (`npm install @surea11y/core @surea11y/playwright`), so the binding and the project share one copy of the engine. The bindings list core under `dependencies` through 1.x and under `peerDependencies` from 2.0.
 
 ```js
 const { runa11yCoreInPage } = require('@surea11y/core');
@@ -439,4 +439,4 @@ Maintained by [Jorge Rumoroso](https://github.com/rumoroso).
 
 MIT — see [`LICENSE`](./LICENSE).
 
-This package has no runtime dependency on [`@surea11y/core`](https://github.com/SureA11y/core) (MPL-2.0): each binding depends on core itself and passes in what this package needs, such as `runa11yCoreInPage`. Core is a dev dependency, for the tests only. MPL-2.0's copyleft is file-level and applies only to `@surea11y/core`'s own source files; using it as a normal package dependency doesn't affect this package's license.
+This package doesn't install [`@surea11y/core`](https://github.com/SureA11y/core) (MPL-2.0): each binding requires core itself and passes in what this package needs, such as `runa11yCoreInPage`. Core is an optional peer dependency, so that what this package loads from core itself (packs, `plannedChecks()`, how to check) comes from the same copy as the binding's, and a dev dependency for the tests. MPL-2.0's copyleft is file-level and applies only to `@surea11y/core`'s own source files; using it as a normal package dependency doesn't affect this package's license.

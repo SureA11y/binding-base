@@ -37,5 +37,13 @@
     "@surea11y/core": "^1.19.0",
     "jsdom": "^29.1.1",
     "typescript": "^7.0.2"
+  },
+  "peerDependencies": {
+    "@surea11y/core": "^1.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@surea11y/core": {
+      "optional": true
+    }
   }
 }
