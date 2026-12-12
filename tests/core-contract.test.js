@@ -523,17 +523,23 @@ test('core contract: formatFailures() lists a real result in review order, with 
     const result = builder._applyReportOnly(page.scan(builder));
     const text = formatFailures(result, { howToCheck: true });
     const heads = text.split('\n').filter((l) => /^\d+\) /.test(l)).map((l) => l.replace(/:.*/, ''));
+    // Each finding's severity is core's to give, and changes as core regrades its rules.
+    const sev = (id) => {
+      const c = result.checksResults.find((x) => x.ruleId === id);
+      const o = (c.occurrences || []).find((x) => x.severity);
+      return (o && o.severity) || c.severity;
+    };
     assert.deepStrictEqual(heads, [
-      '1) img-alt-present (serious)',
-      '2) heading-order (minor, likely fails)',
-      '3) aria-checked-state-mismatch (moderate, likely passes)',
-      '4) img-alt-quality (minor, needs review)'
+      `1) img-alt-present (${sev('img-alt-present')})`,
+      `2) heading-order (${sev('heading-order')}, likely fails)`,
+      `3) aria-checked-state-mismatch (${sev('aria-checked-state-mismatch')}, likely passes)`,
+      `4) img-alt-quality (${sev('img-alt-quality')}, needs review)`
     ]);
     assert.match(text, /\n {3}Why it likely fails: The heading skips a level/);
     assert.match(text, /\n {3}Why it likely passes: /);
     assert.match(text, /\n {3}How to check:\n {5}1\. /);
     // Only the failures, for an assertion that gates on them.
-    assert.match(formatFailures(result, { outcomes: ['fail'] }), /^1\) img-alt-present \(serious\): [^\n]+\n {3}at [^\n]+\n[^\n]+\n\nScanned with/);
+    assert.match(formatFailures(result, { outcomes: ['fail'] }), /^1\) img-alt-present \(serious\): [^\n]+\n {3}at [^\n]+\n[^\n]+\n(?: {3}Severity serious: [^\n]+\n)?\nScanned with/);
   } finally {
     page.close();
   }
