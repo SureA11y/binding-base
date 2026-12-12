@@ -162,18 +162,22 @@ Given `checksResults`, it lists one entry per `fail`/`cantTell` occurrence, each
 1) img-alt-present (serious): This <img> has no alt attribute.
    at html > body > main > img:nth-of-type(1)
    Add an alt attribute that says what the image shows, or alt="" if the image is purely decorative.
-2) heading-order (minor, likely fails): This heading jumps from level 1 to level 3, skipping a level.
+   Severity serious: A screen reader user gets no text for what the image shows, so its content is lost to them unless nearby text says the same.
+2) heading-order (moderate, likely fails): This level-3 heading "Recent" follows the level-1 heading "Photos", skipping a level.
    at html > body > main > h3
    Go down one level at a time, so an <h2> is followed by an <h3> rather than an <h4>, and the outline of the page stays easy to follow.
+   Severity moderate: A screen reader user moving by headings may think a section is missing or misread how the sections nest, though the content can still be read.
    Why it likely fails: The heading skips a level after the one before it.
-3) aria-checked-state-mismatch (moderate, likely passes): This element’s aria-checked value does not match its actual checked/indeterminate state.
+3) aria-checked-state-mismatch (serious, likely passes): This <input type="checkbox"> has aria-checked="true", but it is not checked.
    at input[aria-label="Agree"]
    Make aria-checked match the real state, or remove it; a native checkbox or radio button already exposes its state.
+   Severity serious: A screen reader user is told the wrong state, so may leave the wrong choice unless they confirm it some other way.
    Why it likely passes: Browsers ignore aria-checked on a native checkbox or radio button and expose its real state.
    Caution: ARIA in HTML forbids aria-checked here; remove it so no tool reads the wrong state.
-4) img-alt-quality (minor, needs review): Check that this image's alt text is accurate and fits its context.
+4) img-alt-quality (serious, needs review): Check that this image's alt text is accurate and fits its context.
    at html > body > main > img:nth-of-type(2)
    The alt text should give the information or purpose the image has on this page, without repeating nearby text or reading like a file name.
+   Severity serious: A screen reader user does not get what the image conveys, unless nearby text says the same.
 ```
 
 `outcomes` takes the outcomes (`'fail'`, `'cantTell'`, and `'pass'`/`'notApplicable'` for the rare occurrence such a rule carries) and the review groups among the questions (`'leanFail'`, `'leanPass'`, `'open'`; `'cantTell'` is all three), so an assertion that gates on failures and likely failures says `{ outcomes: ['fail', 'leanFail'] }`, to go with core's `leaningFailures(result)`. Anything else throws a `TypeError`, rather than list nothing. `hookReasonCodes` goes to `getScanNotes()`, for a binding whose code runs in the browser (Cypress), where this package can't load core's codes itself.
@@ -181,18 +185,24 @@ Given `checksResults`, it lists one entry per `fail`/`cantTell` occurrence, each
 Given the whole result, it also adds the result's scan gaps, its notes (`getScanNotes()`) and the core release that produced it (`engine.version`), and a scan that left something out does not read as clean: with no findings, it opens with "No accessibility violations found in what was scanned." rather than "No accessibility violations found.", or, when the scope matched nothing, with the gap itself:
 
 ```
-1) img-alt-present (serious): Image has no text alternative.
-   at my-gallery >>> img
-   Add an alt attribute.
+1) img-alt-present (serious): This <img> has no alt attribute.
+   at main > my-gallery >>> img:not(* > *)
+   Add an alt attribute that says what the image shows, or alt="" if the image is purely decorative.
+   Severity serious: A screen reader user gets no text for what the image shows, so its content is lost to them unless nearby text says the same.
+2) button-name-present (critical, needs review): This <my-toggle> is a custom element that may give itself a name through ElementInternals, which no script can read, so whether it has one could not be told.
+   at main > my-toggle
+   Check its name in the browser's accessibility tree or with a screen reader; if it has none, give it an aria-label or visible text.
+   Severity critical: The button has no name, so a screen reader user can't tell what it does before pressing it, and speech input users can't call it by name.
+   To settle it: Whether the component names itself through ElementInternals.
 
 Part of the scan scope was not scanned: no element matched "#sidebar".
 Custom rule "my-rule" did not run: runInPage source could not be turned back into a function.
-Pack "@acme/a11y-policy" did not run: it supports core ^2.0.0, and this is core 1.12.0.
+Pack "@acme/a11y-policy@1.0.0" did not run: no packScript in this page registered exactly these packs (none is registered); name the packs of one packScript call, or prepare all of them in one.
 
 The page was shown in forced colors (high contrast); contrast findings may differ with forced colors off.
-2 custom elements were asked about because the scan could not read the name or states they set through ElementInternals. Install the internals hook before the page loads (installInternalsHook() in your binding) to have them checked, and roles set the same way.
+1 custom element was asked about because the scan could not read the name or states they set through ElementInternals. Install the internals hook before the page loads (installInternalsHook() in your binding) to have them checked, and roles set the same way.
 
-Scanned with @surea11y/core 1.12.0.
+Scanned with @surea11y/core 1.20.0.
 ```
 
 It throws a `TypeError` for any other input, such as the `{ topFrame, frames }` tree of a `frames(true)` scan: format `topFrame` and each frame on its own.
