@@ -42,13 +42,13 @@ test('getScanNotes(): internals questions without the hook, counted by element',
   assert.strictEqual(note.kind, 'internals-hook');
   assert.strictEqual(note.hook, 'none');
   assert.strictEqual(note.elementCount, 2);
-  assert.match(note.message, /^2 custom elements were asked about because the scan could not read the name or states they set through ElementInternals\. Install the internals hook before the page loads/);
+  assert.match(note.message, /^2 custom elements were asked about because the scan could not read the name or states they set through ElementInternals\. Install the internals hook before the page loads .* to have them checked/);
 });
 
 test('getScanNotes(): internals questions with a late hook say so; with an early one there is no note', () => {
   const [late] = getScanNotes(result({ layout: false, internalsHook: 'late' }, [ASKED[0]]));
   assert.strictEqual(late.hook, 'late');
-  assert.match(late.message, /^1 custom element was asked about .*installed after the page's scripts ran\./);
+  assert.match(late.message, /^1 custom element was asked about because the scan could not read the name or states it sets through ElementInternals, since the internals hook was installed after the page's scripts ran\. .* to have it checked/);
   assert.deepStrictEqual(getScanNotes(result({ layout: false, internalsHook: 'early' }, ASKED)), []);
 });
 

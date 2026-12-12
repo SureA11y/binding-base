@@ -200,7 +200,7 @@ Custom rule "my-rule" did not run: runInPage source could not be turned back int
 Pack "@acme/a11y-policy@1.0.0" did not run: no packScript in this page registered exactly these packs (none is registered); name the packs of one packScript call, or prepare all of them in one.
 
 The page was shown in forced colors (high contrast); contrast findings may differ with forced colors off.
-1 custom element was asked about because the scan could not read the name or states they set through ElementInternals. Install the internals hook before the page loads (installInternalsHook() in your binding) to have them checked, and roles set the same way.
+1 custom element was asked about because the scan could not read the name or states it sets through ElementInternals. Install the internals hook before the page loads (installInternalsHook() in your binding) to have it checked, and roles set the same way.
 
 Scanned with @surea11y/core 1.20.0.
 ```
