@@ -30,6 +30,14 @@ function countsForGate(severity, level) {
   return severityRank(severity) >= severityRank(level);
 }
 
+// A finding's severity: its own where its rule grades its findings
+// (@surea11y/core 1.20.0 and later), else its rule's, as core's occurrenceSeverity reads it.
+function findingSeverity(check, occurrence) {
+  const own = occurrence && typeof occurrence === 'object' ? occurrence.severity : undefined;
+  if (SEVERITIES.includes(own)) return own;
+  return check ? check.severity : undefined;
+}
+
 /**
  * The failing rules that fail a test: every rule result with outcome `fail`,
  * or, with `failOnSeverity`, only those whose severity is that level or
@@ -55,4 +63,4 @@ function getGatingFailures(input, { failOnSeverity } = {}) {
   return checks.filter((c) => c && c.outcome === 'fail' && countsForGate(c.severity, level));
 }
 
-module.exports = { SEVERITIES, readFailOnSeverity, countsForGate, getGatingFailures };
+module.exports = { SEVERITIES, readFailOnSeverity, countsForGate, findingSeverity, getGatingFailures };

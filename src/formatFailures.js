@@ -3,7 +3,7 @@
 const { formatOccurrenceLocation } = require('./shadowDom');
 const { getScanGaps } = require('./scanGaps');
 const { getScanNotes } = require('./scanNotes');
-const { readFailOnSeverity, countsForGate } = require('./severityGate');
+const { readFailOnSeverity, countsForGate, findingSeverity } = require('./severityGate');
 const { VALID_OUTCOMES, occurrenceOutcome, reviewGroupOf, REVIEW_ORDER } = require('./review');
 
 const NO_FINDINGS = 'No accessibility violations found.';
@@ -64,7 +64,9 @@ const NO_FINDINGS_IN_SCANNED = 'No accessibility violations found in what was sc
  *   throws a TypeError. `howToCheck`: list each question's steps
  *   (`howToCheck`, which analyze() adds with core 1.14.0 and later).
  *   `failOnSeverity` (as getGatingFailures() takes it): a failure below
- *   that level is still listed, marked as one that doesn't fail the test.
+ *   that level is still listed, after those that fail the test, marked as
+ *   one that doesn't. A finding of a rule that grades its findings (core
+ *   1.20.0 and later) is read by its own severity, with why it has it.
  *   `hookReasonCodes`: core's HOOK_REASON_CODES, for the hook notes where
  *   this package can't load core (a browser bundle), as getScanNotes() takes
  *   them.
@@ -127,18 +129,34 @@ function rankOf(check, occurrence) {
 
 const GROUP_LABELS = { leanFail: 'likely fails', leanPass: 'likely passes', open: 'needs review' };
 
+// Whether a failure (a finding, or a rule with none) is below the gate's
+// level, by the finding's own severity where its rule grades its findings.
+function belowGate(check, occurrence, level) {
+  return reviewGroupOf(check, occurrence) === 'fail' && !countsForGate(findingSeverity(check, occurrence), level);
+}
+
 // The severity, and for a failure below the gate's level, that it doesn't
 // fail the test; it is still listed.
-function severityLabel(check, level) {
-  return check.outcome === 'fail' && !countsForGate(check.severity, level)
-    ? `${check.severity}, below failOnSeverity ${level}, does not fail the test`
-    : check.severity;
+function severityLabel(check, occurrence, level) {
+  const severity = findingSeverity(check, occurrence);
+  return belowGate(check, occurrence, level)
+    ? `${severity}, below failOnSeverity ${level}, does not fail the test`
+    : severity;
 }
 
 function headLine(n, check, occurrence, text, level) {
   const label = GROUP_LABELS[reviewGroupOf(check, occurrence)];
-  const tag = label ? `${check.severity}, ${label}` : severityLabel(check, level);
+  const tag = label ? `${findingSeverity(check, occurrence)}, ${label}` : severityLabel(check, occurrence, level);
   return `${n}) ${check.ruleId} (${tag}): ${text}`;
+}
+
+// Why a graded finding has its severity; under a profile's severity, the
+// rule's own (ruleSeverity) is the one its severityBasis explains.
+function severityBasisLine(occurrence) {
+  const basis = occurrence.severityBasis;
+  if (!basis || typeof basis.why !== 'string' || !basis.why) return null;
+  const severity = typeof occurrence.ruleSeverity === 'string' ? occurrence.ruleSeverity : occurrence.severity;
+  return `   Severity ${severity}: ${basis.why}`;
 }
 
 // How often a lean of its kind was right where core counted it against
@@ -181,24 +199,25 @@ function formatChecks(checksResults, wanted, howToCheck, level) {
       // and error set to the exception message (see OUTPUT_SCHEMA.md) --
       // still worth surfacing rather than silently dropping.
       if (wanted.includes(check.outcome) || (check.outcome === 'cantTell' && wanted.includes('open'))) {
-        entries.push({ check, occurrence: null, rank: rankOf(check, null) });
+        entries.push({ check, occurrence: null, rank: rankOf(check, null), below: belowGate(check, null, level) });
       }
       continue;
     }
     for (const occurrence of occurrences) {
       if (occurrence && isWanted(check, occurrence, wanted)) {
-        entries.push({ check, occurrence, rank: rankOf(check, occurrence) });
+        entries.push({ check, occurrence, rank: rankOf(check, occurrence), below: belowGate(check, occurrence, level) });
       }
     }
   }
-  // Array.prototype.sort is stable: within a group, the scan's own order.
-  entries.sort((a, b) => a.rank - b.rank);
+  // Failures below the gate's level after those that fail the test; sort is
+  // stable, so within each the scan's own order.
+  entries.sort((a, b) => a.rank - b.rank || a.below - b.below);
 
   const lines = [];
   entries.forEach(({ check, occurrence }, i) => {
     const n = i + 1;
     if (!occurrence) {
-      lines.push(`${n}) ${check.ruleId} (${severityLabel(check, level)}): ${check.error || check.title}`);
+      lines.push(`${n}) ${check.ruleId} (${severityLabel(check, null, level)}): ${check.error || check.title}`);
       return;
     }
     lines.push(headLine(n, check, occurrence, occurrence.summary, level));
@@ -210,6 +229,8 @@ function formatChecks(checksResults, wanted, howToCheck, level) {
       lines.push(`   seen in: ${occurrence.conditions.join('; ')}`);
     }
     if (occurrence.hint) lines.push(`   ${occurrence.hint}`);
+    const basis = severityBasisLine(occurrence);
+    if (basis) lines.push(basis);
     lines.push(...questionLines(check, occurrence, howToCheck));
     // A picture written to a file by .screenshots({ dir }); one held as a
     // buffer, or skipped, has nothing to point to.
