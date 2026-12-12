@@ -46,3 +46,38 @@ test('formatFailures(): with failOnSeverity, a failure below the level is listed
   assert.doesNotMatch(formatFailures(result), /below failOnSeverity/);
   assert.throws(() => formatFailures(result, { failOnSeverity: 'blocker' }), TypeError);
 });
+
+const graded = {
+  ruleId: 'text-spacing-content-loss',
+  title: 'Text spacing',
+  outcome: 'fail',
+  severity: 'serious',
+  occurrences: [
+    { selector: 'p.a', summary: 'Last word cut off.', severity: 'moderate', severityBasis: { key: 'wordEnd', why: 'The word can usually still be read.' } },
+    { selector: 'p.b', summary: 'Words cut off.', severity: 'serious', severityBasis: { key: 'contentLost', why: 'Words can no longer be read.' } }
+  ]
+};
+
+test('formatFailures(): with failOnSeverity, a graded finding below the level is marked, after those that fail the test', () => {
+  const text = formatFailures([graded], { failOnSeverity: 'serious' });
+  assert.match(text, /^1\) text-spacing-content-loss \(serious\): Words cut off\.\n {3}at p\.b\n {3}Severity serious: Words can no longer be read\.$/m);
+  assert.match(text, /^2\) text-spacing-content-loss \(moderate, below failOnSeverity serious, does not fail the test\): Last word cut off\.\n {3}at p\.a\n {3}Severity moderate: The word can usually still be read\.$/m);
+  // Without a gate, each finding by its own severity, in the scan's order.
+  assert.match(formatFailures([graded]), /^1\) text-spacing-content-loss \(moderate\): Last word cut off\.\n[\s\S]*^2\) text-spacing-content-loss \(serious\): Words cut off\./m);
+  // The gate stays the rule's.
+  assert.deepStrictEqual(ids(getGatingFailures([graded], { failOnSeverity: 'serious' })), ['text-spacing-content-loss']);
+});
+
+test("formatFailures(): a graded finding under a profile's severity explains its rule's own", () => {
+  const profiled = { ...graded, severity: 'critical', occurrences: [{ ...graded.occurrences[0], severity: 'critical', ruleSeverity: 'moderate' }] };
+  const text = formatFailures([profiled], { failOnSeverity: 'serious' });
+  assert.match(text, /^1\) text-spacing-content-loss \(critical\): Last word cut off\.\n {3}at p\.a\n {3}Severity moderate: The word can usually still be read\.$/m);
+});
+
+test('formatFailures(): a finding with no severity of its own, or one that is not a severity, reads its rule\'s', () => {
+  const check = { ...graded, severity: 'moderate', occurrences: [{ selector: 'p', summary: 'Cut.' }, { selector: 'q', summary: 'Odd.', severity: 'High' }] };
+  const text = formatFailures([check], { failOnSeverity: 'serious' });
+  assert.match(text, /1\) text-spacing-content-loss \(moderate, below failOnSeverity serious, does not fail the test\): Cut\./);
+  assert.match(text, /2\) text-spacing-content-loss \(moderate, below failOnSeverity serious, does not fail the test\): Odd\./);
+  assert.doesNotMatch(text, /^ {3}Severity /m);
+});

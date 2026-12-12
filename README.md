@@ -197,7 +197,7 @@ Scanned with @surea11y/core 1.12.0.
 
 It throws a `TypeError` for any other input, such as the `{ topFrame, frames }` tree of a `frames(true)` scan: format `topFrame` and each frame on its own.
 
-With `{ failOnSeverity }`, as `getGatingFailures()` below takes it, a failure below that level is still listed, marked `(moderate, below failOnSeverity serious, does not fail the test)`.
+With `{ failOnSeverity }`, as `getGatingFailures()` below takes it, a failure below that level is still listed, after those that fail the test, marked `(moderate, below failOnSeverity serious, does not fail the test)`. Where a rule grades its findings (`@surea11y/core` 1.20.0 and later), each finding is read by its own severity, so a serious rule's moderate finding is marked as below a `serious` gate, and a line under it gives why (`Severity moderate: …`, its `severityBasis.why`). The gate itself stays the rule's.
 
 ### `getGatingFailures(resultOrChecks, { failOnSeverity? })` and `SEVERITIES`
 

@@ -472,6 +472,22 @@ test("core contract: occurrenceOutcome() and reviewGroupOf() read a real result 
   }
 });
 
+test("core contract: findingSeverity() reads a finding's severity as core's occurrenceSeverity() does", { skip: typeof core.occurrenceSeverity === 'function' ? false : 'needs @surea11y/core 1.20.0 (occurrenceSeverity)' }, () => {
+  const { findingSeverity } = require('../src/severityGate.js');
+  const page = pageScan(REVIEW_PAGE);
+  try {
+    const result = page.scan(new A11yCoreBuilderBase().withRules(REVIEW_RULES));
+    const graded = { severity: 'moderate' };
+    for (const check of result.checksResults.concat([graded])) {
+      for (const occ of (check.occurrences || []).concat([{}, null, { severity: 'serious' }, { severity: 'High' }])) {
+        assert.strictEqual(findingSeverity(check, occ), core.occurrenceSeverity(check, occ), check.ruleId);
+      }
+    }
+  } finally {
+    page.close();
+  }
+});
+
 // A passing check's summary occurrence ("All text meets the minimum
 // contrast") is no finding: core 1.16.0's occurrenceOutcome() gives it
 // 'pass', and before 1.16.0 null, as binding-base's does in every release.
