@@ -153,14 +153,15 @@ function getScanNotes(result, options) {
     if (elements.size) {
       const late = environment.internalsHook === 'late';
       const asked = plural(elements.size, 'custom element was', 'custom elements were');
+      const one = elements.size === 1;
       notes.push({
         kind: 'internals-hook',
         hook: late ? 'late' : 'none',
         elementCount: elements.size,
         message:
-          `${asked} asked about because the scan could not read the name or states they set through ElementInternals` +
+          `${asked} asked about because the scan could not read the name or states ${one ? 'it sets' : 'they set'} through ElementInternals` +
           (late ? ', since the internals hook was installed after the page\'s scripts ran. ' : '. ') +
-          'Install the internals hook before the page loads (installInternalsHook() in your binding) to have them checked, and roles set the same way.'
+          `Install the internals hook before the page loads (installInternalsHook() in your binding) to have ${one ? 'it' : 'them'} checked, and roles set the same way.`
       });
     }
   }
