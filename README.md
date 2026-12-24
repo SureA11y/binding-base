@@ -163,11 +163,12 @@ Given `checksResults`, it lists one entry per `fail`/`cantTell` occurrence, each
    at html > body > main > img:nth-of-type(1)
    Add an alt attribute that says what the image shows, or alt="" if the image is purely decorative.
    Severity serious: A screen reader user gets no text for what the image shows, so its content is lost to them unless nearby text says the same.
-2) heading-order (moderate, likely fails): This level-3 heading "Recent" follows the level-1 heading "Photos", skipping a level.
-   at html > body > main > h3
-   Go down one level at a time, so an <h2> is followed by an <h3> rather than an <h4>, and the outline of the page stays easy to follow.
-   Severity moderate: A screen reader user moving by headings may think a section is missing or misread how the sections nest, though the content can still be read.
-   Why it likely fails: The heading skips a level after the one before it.
+2) heading-quality (moderate, likely fails): This heading's accessible name ("Heading") is a placeholder rather than a description of the content it introduces.
+   at html > body > main > h2
+   Rewrite the heading so it names the topic or purpose of the content that follows it.
+   Severity moderate: Screen reader users moving by headings can't tell what the section holds from its heading, and must read into it to find out.
+   Why it likely fails: The heading is text a template leaves in place, which describes no content.
+   Caution: A design-system or documentation page can show such a heading as a sample.
 3) aria-checked-state-mismatch (serious, likely passes): This <input type="checkbox"> has aria-checked="true", but it is not checked.
    at input[aria-label="Agree"]
    Make aria-checked match the real state, or remove it; a native checkbox or radio button already exposes its state.
