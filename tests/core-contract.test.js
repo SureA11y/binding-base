@@ -382,21 +382,21 @@ const { occurrenceOutcome, reviewGroupOf } = require('../src/review.js');
 const HAS_HOW_TO_CHECK = typeof core.addHowToCheck === 'function';
 const NEEDS_1_14 = HAS_HOW_TO_CHECK ? false : 'needs @surea11y/core 1.14.0 (addHowToCheck)';
 
-// A skipped heading level leans fail, a native checkbox's aria-checked
+// A placeholder heading leans fail, a native checkbox's aria-checked
 // leans pass, an image with no alt fails, and whether a photo's alt says
 // enough is for a person: one finding of each group.
 const REVIEW_PAGE =
   '<!doctype html><html lang="en"><head><title>t</title></head><body><main>' +
-  '<h1>A</h1><h3>B</h3><input type="checkbox" checked aria-checked="false" aria-label="Agree"><img src="a.png">' +
+  '<h1>Photos</h1><h2>Heading</h2><input type="checkbox" checked aria-checked="false" aria-label="Agree"><img src="a.png">' +
   '<img src="photo.jpg" alt="A photo"></main></body></html>';
-const REVIEW_RULES = ['heading-order', 'aria-checked-state-mismatch', 'img-alt-present', 'img-alt-quality'];
+const REVIEW_RULES = ['heading-quality', 'aria-checked-state-mismatch', 'img-alt-present', 'img-alt-quality'];
 
 test('core contract: _applyReportOnly() gives undecided findings the steps addHowToCheck() gives', { skip: NEEDS_1_14 }, () => {
   const page = pageScan(REVIEW_PAGE);
   try {
     const builder = new A11yCoreBuilderBase().withRules(REVIEW_RULES);
     const raw = page.scan(builder);
-    const heading = (r) => r.checksResults.find((c) => c.ruleId === 'heading-order').occurrences[0];
+    const heading = (r) => r.checksResults.find((c) => c.ruleId === 'heading-quality').occurrences[0];
     assert.strictEqual(heading(raw).howToCheck, undefined, 'the in-page engine leaves the steps out');
     const finished = builder._applyReportOnly(raw);
     assert.deepStrictEqual(finished, core.addHowToCheck(raw));
@@ -407,7 +407,7 @@ test('core contract: _applyReportOnly() gives undecided findings the steps addHo
     const failsOnly = new A11yCoreBuilderBase().withRules(REVIEW_RULES).reportOnly(['fail'])._applyReportOnly(raw);
     assert.deepStrictEqual(failsOnly.checksResults.map((c) => c.ruleId), ['img-alt-present']);
     // In the scan's locale.
-    const fr = page.scan(new A11yCoreBuilderBase().withRules('heading-order').options({ locale: 'fr' }));
+    const fr = page.scan(new A11yCoreBuilderBase().withRules('heading-quality').options({ locale: 'fr' }));
     const frSteps = heading(new A11yCoreBuilderBase()._applyReportOnly(fr)).howToCheck.steps;
     assert.notStrictEqual(frSteps[0], heading(finished).howToCheck.steps[0]);
   } finally {
@@ -531,11 +531,11 @@ test('core contract: formatFailures() lists a real result in review order, with 
     };
     assert.deepStrictEqual(heads, [
       `1) img-alt-present (${sev('img-alt-present')})`,
-      `2) heading-order (${sev('heading-order')}, likely fails)`,
+      `2) heading-quality (${sev('heading-quality')}, likely fails)`,
       `3) aria-checked-state-mismatch (${sev('aria-checked-state-mismatch')}, likely passes)`,
       `4) img-alt-quality (${sev('img-alt-quality')}, needs review)`
     ]);
-    assert.match(text, /\n {3}Why it likely fails: The heading skips a level/);
+    assert.match(text, /\n {3}Why it likely fails: /);
     assert.match(text, /\n {3}Why it likely passes: /);
     assert.match(text, /\n {3}How to check:\n {5}1\. /);
     // Only the failures, for an assertion that gates on them.
